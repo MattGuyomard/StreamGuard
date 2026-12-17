@@ -6,13 +6,13 @@ import math
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Protocol
 
 import cv2
 import numpy as np
 
-from streamguard.live.coverage import Analysis, State, decide, compose
+from streamguard.live.coverage import Analysis, RegionState, State, decide, compose
 from streamguard.core.geometry import Rect
 from streamguard.privacy.failsafe import safe_slate
 from streamguard.system.hardware import process_vram_bytes
@@ -79,7 +79,7 @@ class LiveEngine:
                  vram_bytes: int = 2 << 30, process_bytes: int = 3 << 30):
         if not all(math.isfinite(x) and x >= 0 for x in (capture_fps, delay_s, max_gap_s)) or not capture_fps:
             raise ValueError("invalid timing")
-        if kind not in {"hud", "panel", "menu", "floating"}:
+        if kind not in {"auto", "hud", "panel", "menu", "floating"}:
             raise ValueError("invalid motion profile")
         if max_bytes <= 0 or ram_bytes < max_bytes or vram_bytes <= 0 or process_bytes < ram_bytes:
             raise ValueError("invalid buffer budget (CPU surfaces only)")
@@ -112,6 +112,9 @@ class LiveEngine:
         self._latest_lock = threading.Condition()
         self._analyses: deque[Analysis] = deque(maxlen=256)
         self._alock = threading.Lock()
+        self._pending = None
+        self._pending_lock = threading.Condition()
+        self._taken_id = -1
 
     # ------------------------------------------------------------------ control
     def stop(self) -> None:
@@ -134,6 +137,9 @@ class LiveEngine:
                     self.stats.slate_frames += 1
         except Exception as exc:
             self.stats.errors.append("neutralize: " + type(exc).__name__)
+        with self._pending_lock:
+            self._pending = None
+            self._pending_lock.notify_all()
         with self._latest_lock:
             self._latest_lock.notify_all()
 
@@ -204,6 +210,9 @@ class LiveEngine:
                 with self._alock:
                     if len(entry.rects) > 4096:
                         raise ValueError("region budget exceeded")
+                    if entry.states:
+                        entry = replace(entry, states=tuple(RegionState.PROVISIONAL if s is RegionState.DETECTED
+                                                            else s for s in entry.states))
                     self._analyses.append(entry)
                     while self._analyses and (
                         f.pts_ms - self._analyses[0].frame.pts_ms > 1000 * (self.max_age_s + self.max_gap_s)
@@ -211,13 +220,58 @@ class LiveEngine:
                                for a in self._analyses) > self.history_bytes
                     ):
                         self._analyses.popleft()
+                # Publish masks first. At most one waiting recognition job, newest wins.
+                if entry.complete and hasattr(self.detect, "refine"):
+                    with self._pending_lock:
+                        if not self.stop_event.is_set():
+                            self._pending = entry
+                            self._pending_lock.notify()
                 self.stats.analysed += 1
                 self.stats.analysis_ms.append((t1 - t0) * 1000)
                 self.stats.analysis_age_ms.append((t1 - f.pts_ms / 1000.0) * 1000)
         except Exception as exc:  # noqa: BLE001
             self._fail("analysis", exc)
 
+    def _upgrade(self, result: Analysis) -> bool:
+        """Atomically enrich only the exact pending capture. Never shrink a privacy mask."""
+        with self._alock:
+            if self.stop_event.is_set() or result.frame.frame_id <= self._taken_id:
+                return False
+            if self.clock() - result.frame.pts_ms / 1000 > self.max_age_s:
+                return False
+            for i, old in enumerate(self._analyses):
+                if old.frame is not result.frame:
+                    continue
+                if (old.rects != result.rects or not old.complete or not result.complete
+                        or len(result.states) != len(old.rects)):
+                    return False
+                if any(r not in old.rects or tile.shape != (r.h, r.w, 3) or tile.dtype != np.uint8
+                       or tile.flags.writeable for r, tile in result.tiles):
+                    return False
+                used = sum(a.frame.image.nbytes + sum(tile.nbytes for _, tile in a.tiles)
+                           for a in self._analyses if a is not old)
+                if used + result.frame.image.nbytes + sum(t.nbytes for _, t in result.tiles) > self.history_bytes:
+                    return False
+                self._analyses[i] = result
+                return True
+            return False
+
+    def _recognition_loop(self):
+        try:
+            while not self.stop_event.is_set():
+                with self._pending_lock:
+                    self._pending_lock.wait_for(lambda: self._pending is not None or self.stop_event.is_set(), .05)
+                    job, self._pending = self._pending, None
+                if job is None or self.stop_event.is_set():
+                    continue
+                def publish(update):
+                    return update.frame is job.frame and self._upgrade(update)
+                self.detect.refine(job, publish)
+        except Exception as exc:
+            self._fail("recognition", exc)
+
     def _output_loop(self) -> None:
+        slate = None
         try:
             while not self.stop_event.is_set():
                 with self._qlock:
@@ -237,6 +291,7 @@ class LiveEngine:
                         continue
                     self._queued -= self._queue.popleft().image.nbytes
                 with self._alock:
+                    self._taken_id = head.frame_id
                     decision = decide(head, tuple(self._analyses), self.max_gap_s)
                 state, out = compose(head, decision, self.kind)
                 with self._publish:
@@ -247,12 +302,18 @@ class LiveEngine:
                         out = None
                     if out is None:
                         self.stats.motion_blanked += int(state is State.BLOCKED and decision.anchor is not None)
-                        out = safe_slate(head.size)
+                        state = State.BLOCKED
+                        if slate is None:
+                            slate = safe_slate(head.size)
+                        out = slate
                         self.stats.slate_frames += 1
                     else:
                         self.stats.replaced += int(state is State.REPLACED)
                         self.stats.masked_regions += len(decision.masks)
-                    self.sink.write(Frame.make(head.frame_id, head.pts_ms, out))
+                    output = Frame.make(head.frame_id, head.pts_ms, out)
+                    if hasattr(self.sink, "record_state"):
+                        self.sink.record_state(state)
+                    self.sink.write(output)
                     self._last_id = head.frame_id
                     self.stats.emitted += 1
                     self.stats.output_delay_ms.append((self.clock() - t) * 1000)
@@ -264,6 +325,8 @@ class LiveEngine:
         threads = [threading.Thread(target=self._capture_loop, name="sg-capture", daemon=True),
                    threading.Thread(target=self._analysis_loop, name="sg-analysis", daemon=True),
                    threading.Thread(target=self._output_loop, name="sg-output", daemon=True)]
+        if hasattr(self.detect, "refine"):
+            threads.append(threading.Thread(target=self._recognition_loop, name="sg-recognition", daemon=True))
         for th in threads:
             th.start()
         try:
@@ -288,6 +351,9 @@ class LiveEngine:
             pass
         finally:
             self.stop()
+            with self._pending_lock:
+                self._pending = None
+                self._pending_lock.notify_all()
             with self._latest_lock:
                 self._latest_lock.notify_all()
             for th in threads:

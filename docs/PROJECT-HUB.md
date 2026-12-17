@@ -3,8 +3,8 @@ tags: [streamguard, hub]
 ---
 # StreamGuard — Project Hub
 
-> [!info] Phase 3 — prototype direct v0.8.0
-> [[AUDIT-0.7.0]] · [[VALIDATION-0.8.0]] · [[HANDOFF]]. Le profil synthétique calibré passe le premier palier. Le rejeu général reste impropre à la diffusion.
+> [!info] Phase 3 — prototype direct v0.8.1
+> [[VALIDATION-0.8.1]] · [[PROJECT-STATE]] · [[HANDOFF]]. Détection et reconnaissance séparées. Validation du direct refusée, occultation excessive et couverture incomplètement évaluée.
 
 ## Navigation
 - [[PROJECT-STATE]] — état et prochain travail

@@ -67,4 +67,14 @@
 | D057 | Reconstruction en fenêtres et traitement des masques en coordonnées locales | Adopté | Gains par région, aire de recherche de texture réduite |
 | D058 | Surveiller les budgets et conserver Python | Adopté | Priorité au rappel et à la cadence d’analyse, D3D11 différé |
 
+## 2026-12-18 — 0.8.1
+
+| ID | Choix | Statut | Motif et conséquence |
+|---|---|---|---|
+| D059 | Détection PP-OCRv6 indépendante en résolution native | Adopté | Les petits textes disparaissent aux résolutions réduites. Les contours seuls et les recadrages supplémentaires ne compensent pas la perte. |
+| D060 | Publier les masques avant reconnaissance et n’enrichir que la même capture | Adopté | Une OCR bloquée ne retarde plus la protection initiale. Un résultat tardif est rejeté. |
+| D061 | Sérialiser les appels GPU DirectML, lots par fournisseur | Expérimental | Échec ONNX observé en parallèle. Individuel DirectML, six CUDA, trois CPU sur cette machine. |
+| D062 | Réemploi court de plaques synthétiques avec confirmation locale | Expérimental | Hausse des images avec alias. Risques de confusion d’identité et d’occultation excessive, voir [[VALIDATION-0.8.1]]. |
+| D063 | Ajouter les traits fins contrastés aux boîtes PP-OCRv6 | Expérimental | Un pseudo intact observé dans l’arène. Les contours Sobel fusionnent avec les lignes du décor. Les propositions morphologiques complètent les masques sans autoriser une sortie seules. |
+
 Pour toute nouvelle décision : date, contexte, options, choix, conséquences, preuves, statut. Les choix proposés peuvent évoluer après mesure.

@@ -1,14 +1,16 @@
 # État du projet
 
-- Phase 3 expérimentale, version 0.8.0, branche `codex/streamguard-v0.8` issue de `482ca9d`.
-- [[AUDIT-0.7.0]] et [[VALIDATION-0.8.0]] résument les preuves et limites. Premier palier dépassé sur deux zones fixes synthétiques 1080p. Le rejeu général du clip réel reste en échec. Aucun jeu certifié, aucune diffusion autorisée par ces mesures.
-- 110 tests passés avec Python 3.12.10, puis 16 tests ciblés après renforcement de la forme des masques. Dépendances inchangées. Aucun installateur, module C++ ou routage OBS ajouté.
-- Prochaine étape dans [[HANDOFF]]. Priorité à la couverture mesurée des nouveaux textes et au coût du détecteur en mouvement.
+- Phase 3 expérimentale, version 0.8.1 locale, branche `codex/streamguard-v0.8`. Référence 0.8.0 au commit `8baba57`.
+- [[VALIDATION-0.8.1]] donne 6,42 et 8,85 images distinctes/s avec alias sur deux rejeux CUDA sans profil. Les écrans neutres représentent encore 59,1 % et 50,1 % des sorties. L’interface ordinaire est trop souvent masquée. Aucune validation pour le direct.
+- [[HANDOFF]] décrit la suite. Exiger une vérité terrain indépendante et mesurer les erreurs avant de modifier le garde-fou de mouvement. Dépendances inchangées.
 
 ## Obsidian Sync
 Désactivé par l'utilisateur le 2026-12-17 (`docs/.obsidian/core-plugins.json` : `"sync": false`, vérifié).
 
 ## Journal
+### 2026-12-18 — Codex (0.8.1)
+- 123 tests réussis en 121,69 s. D059 à D063. PP-OCRv6 indépendant, reconnaissance asynchrone, suivi et masquage complémentaire. [[VALIDATION-0.8.1]] contient le protocole et les réserves.
+
 ### 2026-12-17 — Codex (0.8.0)
 - D053 à D058. Profilage, vérification des providers et essais de rejeu exclusivement locaux. Rendu CPU par fenêtres. Suivi et reconnaissance directe par zones calibrées. Validation générale refusée.
 

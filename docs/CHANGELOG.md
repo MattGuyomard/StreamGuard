@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 — 2026-12-18 — détection progressive expérimentale
+- Référence 0.8.0 conservée au commit `8baba57`. Détection PP-OCRv6 indépendante, normalisation optimisée et propositions morphologiques complémentaires.
+- Protection provisoire, reconnaissance asynchrone par lots adaptés au fournisseur, suivi et réemploi borné des plaques vérifiées. Restauration très restrictive des compteurs.
+- Bancs locaux sans persistance des captures. [[VALIDATION-0.8.1]] détaille les pertes d’interface, la neutralisation en mouvement et les limites du contrôle des fuites.
+
 ## 0.8.0 — 2026-12-17 — prototype de phase 3
 - Branche dédiée, audit [[AUDIT-0.7.0]], résultats et restrictions [[VALIDATION-0.8.0]].
 - Vérification OCR en échec fermée, décision temporelle atomique, masquage local des changements, neutralisation et budgets surveillés.

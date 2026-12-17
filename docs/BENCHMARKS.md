@@ -128,3 +128,7 @@ Comparer jeu + OBS de référence avec jeu + OBS + moteur. Même scénario, rés
 ## 2026-12-17 — 0.8.0, phase 3 expérimentale
 
 Protocole, commandes, essais écartés, consommation et contrôles dans [[VALIDATION-0.8.0]]. Sur 60 images synthétiques à deux emplacements calibrés en 1080p, 9,56 i/s utiles avec alias stable et 8,75 i/s avec nom variable. Sur 220 images réelles redimensionnées en 1080p, délai 2 s, 219 neutres et aucune avec alias lors du dernier essai. Débit hors ligne sur les 12 premières images natives sans prélecture inchangé à 0,37 i/s malgré la réduction des coûts du rendu. Pas de validation générale.
+
+## 2026-12-18 — 0.8.1, détection progressive
+
+[[VALIDATION-0.8.1]] regroupe les mesures de tenseurs, de rappel synthétique, d’accord réel, de lecture par lots et de rejeu 1080p. Sur les deux vidéos, 6,42 et 8,85 images distinctes/s avec alias sur CUDA, 6,25 et 2,87 sur DirectML au dernier passage. La référence 0.8.0 donnait zéro sur le premier extrait. Les variations de charge, les retards de sortie différents et les erreurs de classification empêchent toute extrapolation. Plus de la moitié des images restent neutres sur les deux vidéos. Validation du direct refusée.

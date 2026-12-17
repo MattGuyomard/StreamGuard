@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from streamguard.config import AppConfig  # noqa: E402
-from streamguard.live.analyzer import LiveAnalyzer
+from streamguard.live.progressive import ProgressiveAnalyzer
 from streamguard.live.engine import LiveEngine, ReplaySource, ScreenSource  # noqa: E402
 from streamguard.pipeline.static_pipeline import StaticImagePipeline  # noqa: E402
 from streamguard.system.backends import Mode, choose  # noqa: E402
@@ -58,7 +58,7 @@ def main() -> int:
     pipe.ocr.warmup()
     prot = VideoProtector(pipe, VideoPolicy(lookahead_frames=0))
 
-    detect = LiveAnalyzer(prot)
+    detect = ProgressiveAnalyzer(prot)
 
     if a.mode == "replay":
         src = ReplaySource(a.video)
@@ -73,14 +73,14 @@ def main() -> int:
         src = ScreenSource()
         fps = a.fps or 30.0
         sink = _NullSink()
-    eng = LiveEngine(detect, src, sink, capture_fps=fps, delay_s=a.delay, max_gap_s=a.max_gap)
+    eng = LiveEngine(detect, src, sink, kind="auto", capture_fps=fps, delay_s=a.delay, max_gap_s=a.max_gap)
     cpu0, t0 = time.process_time(), time.perf_counter()
     st = eng.run(duration_s=a.seconds or None)
     cpu = time.process_time() - cpu0
     s = st.summary()
     s.update({"engine": pipe.ocr.provider, "sessions": pipe.ocr.sessions, "gpu": hw.main_gpu.name if hw.main_gpu else None,
               "cpu_cores_busy": round(cpu / max(1e-9, time.perf_counter() - t0), 2), "delay_s": a.delay, "max_gap_s": a.max_gap})
-    s.update({"ocr_calls": pipe.ocr.calls, "tile_hits": detect.hits, "tile_misses": detect.misses})
+    s.update({"ocr_calls": pipe.ocr.calls, "region_counts": dict(detect.counts)})
     print(json.dumps(s, indent=1))
     return 0
 

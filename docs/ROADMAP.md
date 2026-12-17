@@ -19,3 +19,7 @@ Ne pas lancer les phases suivantes en parallèle avant d'avoir validé le moteur
 2. 15 i/s avec redétection locale des nouveaux textes, suivi multi-plans, stabilité d’identité et préservation de l’interface. Mesurer les faux positifs sur scènes animées.
 3. 30 i/s après profilage des transferts et prototype D3D11 si le calcul le justifie. Vérifier les interruptions de capture et la latence sous contention.
 4. 60 i/s sur une heure avec jeu et OBS en enregistrement local, rapport p50/p95/p99, RAM, VRAM, pertes et impact sur le jeu. Aucun lancement public automatique.
+
+## Révision du 18 décembre — v0.8.1
+
+La détection publie maintenant les protections sans attendre la reconnaissance. [[VALIDATION-0.8.1]] distingue les images avec alias vérifié par OCR et les véritables informations sensibles. Le palier de débit brut avec alias a été franchi sur les deux extraits avec CUDA, y compris après ajout de la détection morphologique complémentaire, sans certification de la qualité. Avant tout objectif de 15 Hz, annoter des régions sensibles et des témoins d’interface sur chaque jeu, réduire les occultations injustifiées et vérifier les transitions de caméra. Préserver la protection des textes fugaces et le blocage si la couverture est inconnue.
