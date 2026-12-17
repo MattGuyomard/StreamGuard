@@ -80,3 +80,42 @@ def generate_video(fonts: FontLibrary, n_frames: int = 48, size: tuple[int, int]
         frames.append(np.asarray(img)[:, :, ::-1].copy())
         truth.append(ft)
     return SyntheticVideo(frames, truth, fps, names, cut, appear, disappear)
+
+
+@dataclass(slots=True)
+class SyntheticScoreboard:
+    frames: list[np.ndarray]
+    names: list[str]  # fictitious, NOT declared to the protector in tests
+    numbers: list[str]
+    name_zone: tuple[float, float, float, float]  # relative rect of the name column
+    name_rects: list[Rect]
+    fps: float
+
+
+def generate_scoreboard(fonts: FontLibrary, n_frames: int = 12, size: tuple[int, int] = (640, 360),
+                        seed: int = 5) -> SyntheticScoreboard:
+    """Scoreboard panel (names + game quantities) over a scrolling textured scene.
+
+    Mimics the HUD of the real clip used for validation without copying any real name:
+    names without digits or camel case (which the rules alone cannot recognise).
+    """
+    w, h = size
+    bg = _texture(seed, w + n_frames * 3, h)
+    font = fonts.default()
+    names = ["Moonfern", "Talia", "Orrin", "Bramblewick"]
+    numbers = ["475", "46.8No", "307,167", "9.35T"]
+    x0, y0, row = w - 230, 40, 34
+    frames, name_rects = [], []
+    for i in range(n_frames):
+        img_bgr = bg[:, i * 3 : i * 3 + w].copy()
+        img_bgr[y0 - 10 : y0 + row * len(names), x0 - 10 :] = (img_bgr[y0 - 10 : y0 + row * len(names), x0 - 10 :] * 0.35).astype(np.uint8)
+        img = Image.fromarray(img_bgr[:, :, ::-1].copy())
+        rects = []
+        for k, (n, v) in enumerate(zip(names, numbers)):
+            r, _ = draw_text(img, (x0, y0 + k * row), n, font, 20, (235, 235, 235))
+            rects.append(r)
+            draw_text(img, (x0 + 140, y0 + k * row), v, font, 20, (235, 235, 235))
+        frames.append(np.asarray(img)[:, :, ::-1].copy())
+        name_rects = rects
+    zone = ((x0 - 6) / w, (y0 - 6) / h, 130 / w, (row * len(names) + 6) / h)
+    return SyntheticScoreboard(frames, names, numbers, zone, name_rects, 30.0)

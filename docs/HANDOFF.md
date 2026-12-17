@@ -2,16 +2,14 @@
 
 ## Dernier relais
 - Date et agent : 2026-12-17, Claude.
-- Branche / commit : `feat/phase1-static-engine`, commit phase 2 poussé sur `origin/feat/phase1-static-engine` (identité Git locale au dépôt). Pas de PR ouverte.
-- Tâche et statut : phase 2 (vidéo hors ligne) implémentée et testée sur clips synthétiques ; non validée sur vraies vidéos de jeux.
-- Fichiers créés : `src/streamguard/video/` (`frames.py`, `tracker.py`, `protector.py`, `audit.py`), `src/streamguard/app/video_lab.py`, `src/streamguard/testing/synthetic_video.py`, `tests/integration/test_video_pipeline.py`, `tools/benchmark_video.py`. Modifiés : `app/main.py` (navigation Test Lab / Video Lab), `app/qt_utils.py` (progression), `app/theme.py`, `pipeline/static_pipeline.py` (`font_hint`, `verify`), `style/analyzer.py` (`font_hint`), `tests/integration/test_gui_smoke.py`, `benchmark.bat`, version 0.2.0, docs.
-- Commandes et résultats : `.\run_tests.bat` → 58 tests ; `tools\benchmark_video.py` → 0 fuite pour K=2/4/8 ([[BENCHMARKS]]).
-- Hypothèses et limites : [[BUGS]] L009-L012 (texte < K images, suivi en translation seule, blocs de secours, pas d'audio, pas de temps réel).
-- Risques / blocages : aucun technique. Ouvert côté utilisateur : licence (D017).
+- Branche / commit : `feat/phase1-static-engine`, v0.3.0 poussée (identité Git locale au dépôt). Pas de PR.
+- Tâche et statut : premier test sur une vraie vidéo de jeu (Roblox, 7 s, fournie par l'utilisateur, à la racine du projet, ignorée par Git). Pseudos lisibles par l'OCR −89 % ; restes documentés ([[GAME-PROFILES]], L013-L017).
+- Fichiers clés : `classification/layout.py` (classements), `classification/rules.py` (apprentissage, @noms, quantités), `video/protector.py` (zones, pré-analyse, report, interpolation), `video/tracker.py`, `video/audit.py`, `ocr/rapidocr_backend.py` + `config.py` (`max_side_len`), `app/video_lab.py`, `app/canvas.py`.
+- Commandes et résultats : `.\run_tests.bat` → 72 passed. Les scripts de mesure sur la vraie vidéo sont restés hors dépôt (ils manipulent des pseudos réels en mémoire).
 - Prochaine action exacte :
-  1. Tester Test Lab et Video Lab sur de vraies captures / courtes vidéos de jeux (dossier `captures/` ignoré), consigner dans [[GAME-PROFILES]] et [[BUGS]].
-  2. Ajuster seuil de coupe, K et suivi selon ces mesures.
-  3. Phase 3 : capture Windows autorisée (Windows Graphics Capture), file bornée, latence mesurée.
+  1. Petits textes 3D : OCR par tuiles agrandies sur les régions de panneaux détectées (L013), mesurer le coût.
+  2. Panneaux qui glissent : détecter le mouvement d'un panneau d'interface et masquer toute sa surface pendant l'animation (L014).
+  3. Police unique par colonne de classement (L017), puis phase 3 (capture Windows).
 - Travail non commité à préserver : aucun.
 
 ## Reprise rapide

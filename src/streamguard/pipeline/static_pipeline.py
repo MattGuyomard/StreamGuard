@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from streamguard.anonymize.aliases import AliasManager, ReplacementMode, normalize_name
-from streamguard.classification.rules import Classification, RuleBasedClassifier
+from streamguard.classification.layout import scoreboard_names
+from streamguard.classification.rules import Category, Classification, RuleBasedClassifier
 from streamguard.config import AppConfig
 from streamguard.core.errors import OcrUnavailableError
 from streamguard.core.geometry import Rect
@@ -104,7 +105,7 @@ class StaticImagePipeline:
         if ocr is None:
             from streamguard.ocr.rapidocr_backend import RapidOcrBackend
 
-            ocr = RapidOcrBackend(self.config.ocr.min_confidence)
+            ocr = RapidOcrBackend(self.config.ocr.min_confidence, self.config.ocr.max_side_len)
         self.ocr = ocr
         rc = self.config.render
         self.fonts = fonts or FontLibrary.discover(rc.font_dirs, rc.use_system_fonts)
@@ -121,6 +122,9 @@ class StaticImagePipeline:
         ocr = self.ocr.detect(image_bgr)
         t1 = time.perf_counter()
         cls = {r.id: self.classifier.classify(r) for r in ocr.words + ocr.lines}
+        for wid in scoreboard_names(ocr.words):
+            if cls[wid].category is not Category.PLAYER_NAME or cls[wid].score < 0.92:
+                cls[wid] = Classification(Category.PLAYER_NAME, 0.92, ["scoreboard name column (layout)"])
         return AnalysisResult(ocr, cls, {"ocr": round(ocr.elapsed_ms, 2), "classification": _ms(t1),
                                          "total": _ms(t0)})
 

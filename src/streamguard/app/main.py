@@ -55,7 +55,7 @@ class MainWindow(QMainWindow):
         sv.setSpacing(2)
         brand = QLabel("StreamGuard")
         brand.setObjectName("brand")
-        sub = QLabel(f"Mode streamer universel · v{__version__}\nPrototype — phase 2")
+        sub = QLabel(f"Mode streamer universel · v{__version__}\nPrototype — phase 2 · 0.3")
         sub.setObjectName("brandSub")
         sv.addWidget(brand)
         sv.addWidget(sub)

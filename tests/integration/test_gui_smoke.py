@@ -88,6 +88,13 @@ def test_video_lab_end_to_end(tmp_path, font_library):
     page = win.video_lab
     page.load_path(str(src))
     assert page._src_path == str(src)  # noqa: SLF001
+    from streamguard.core.geometry import Rect
+
+    page.btn_zone.setChecked(True)
+    assert page.view_src.manual_mode
+    page._on_zone_drawn(Rect(10, 10, 160, 50))  # noqa: SLF001 - same path as a drag on the original
+    assert not page.btn_zone.isChecked() and len(page._zones) == 1  # noqa: SLF001
+    assert "1 zone" in page.zone_label.text()
     page.names.setText(", ".join(vid.names))
     out = tmp_path / "clip_protected.mp4"
     page.run(str(out))

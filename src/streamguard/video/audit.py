@@ -12,7 +12,17 @@ import cv2
 import numpy as np
 
 from streamguard.ocr.base import OcrBackend
+from streamguard.anonymize.aliases import normalize_name
 from streamguard.pipeline.static_pipeline import text_matches
+
+
+def name_readable(texts: list[str], name: str) -> bool:
+    """Short names (<= 4 chars) must match a whole word exactly: fuzzy matching would flag
+    "Settings" for "Tina". Longer names use the tolerant OCR comparison."""
+    if len(name.strip()) <= 4:
+        n = normalize_name(name)
+        return any(normalize_name(w) == n for t in texts for w in t.split())
+    return any(text_matches(t, name) for t in texts)
 
 
 @dataclass(slots=True)
@@ -38,7 +48,7 @@ def audit_frames(frames, names: list[str], ocr: OcrBackend, step: int = 1,
         read = ocr.detect(np.ascontiguousarray(img))
         texts = [w.text for w in read.words + read.lines]
         for i, name in enumerate(names):
-            if any(text_matches(t, name) for t in texts):
+            if name_readable(texts, name):
                 res.leaks.append((frame_id, i))
         res.frames_checked += 1
         if progress:

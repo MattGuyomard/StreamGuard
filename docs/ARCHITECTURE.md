@@ -72,4 +72,5 @@ VideoFileSource (OpenCV/FFmpeg, Frame immuable : id, pts monotone)
 - Cache de police par texte hors keyframes, vidé à chaque coupe (B006).
 - `video/audit.py` : relecture OCR de chaque image de la sortie (recherche de fuites, utilisée par le Video Lab et les tests).
 - UI : `app/video_lab.py` (import, règles, protection vers un nouveau fichier, lecture image par image côte à côte, état par image, audit, rapport). La source n'est jamais écrasée.
+- Détection (0.3.0) : règles texte + **mise en page** (`classification/layout.py`, colonnes de classement) + zones de pseudos ; les pseudos trouvés par la structure sont **appris en mémoire** et reconnus ensuite par le texte. `prescan()` fait une première passe hors ligne. Entre keyframes : interpolation si le texte est lu aux deux, sinon suivi (fenêtre 4 h) ; un pseudo non relu mais suivi est reporté au plus 2 keyframes.
 - Le texte visible moins de K images entre deux keyframes peut ne jamais être détecté (L009). Pas de temps réel (≈ 2-6 i/s en 480×270, [[BENCHMARKS]]).

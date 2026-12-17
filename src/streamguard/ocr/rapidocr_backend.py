@@ -27,8 +27,9 @@ def _poly(box) -> tuple[tuple[float, float], ...]:
 class RapidOcrBackend(OcrBackend):
     name = "rapidocr"
 
-    def __init__(self, min_confidence: float = 0.5):
+    def __init__(self, min_confidence: float = 0.5, max_side_len: int = 4096):
         self.min_confidence = min_confidence
+        self.max_side_len = max_side_len
         self._engine = None
         self._lock = threading.Lock()
 
@@ -39,7 +40,7 @@ class RapidOcrBackend(OcrBackend):
             try:
                 from rapidocr import RapidOCR
 
-                self._engine = RapidOCR(params={"Global.log_level": "error"})
+                self._engine = RapidOCR(params={"Global.log_level": "error", "Global.max_side_len": self.max_side_len})
                 self._engine(np.full((32, 64, 3), 255, np.uint8))
             except Exception as exc:  # noqa: BLE001 - any backend failure means "unavailable"
                 self._engine = None

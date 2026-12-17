@@ -8,6 +8,7 @@ Future signals (position, neighbours, profiles, temporal consistency) plug in he
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass, field
 from enum import Enum
@@ -50,6 +51,12 @@ _SERVER_WORDS = re.compile(r"(?i)\b(server|serveur|srv|shard|realm|royaume|lobby
 _REGION_CODE = re.compile(r"\b(EU|NA|NAE|NAW|OCE|ASIA|SA|ME|US|BR|KR|JP)[- ]?(West|East|North|South|Central|W|E|\d+)?\b")
 _CODE_LABEL = re.compile(r"(?i)\b(code|invite|lobby id|match id|party|room|salon)\b")
 _CODE_TOKEN = re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,12}\b")
+# Game quantities ("46.8No", "9.35T", "11.38M", "+30.57B/s") and grouped numbers ("307,167").
+_QUANTITY = re.compile(r"^[+\-x×$]?\d+(?:[.,]\d*)?\s?[A-Za-z]{0,4}(?:/s)?%?$")
+_DURATION = re.compile(r"^(?:\d+\s?[dhms]\s?){1,4}$", re.IGNORECASE)
+_GROUPED_NUMBER = re.compile(r"^\d{1,3}(?:[ ,.\u202f]\d{3})+$")
+_HANDLE = re.compile(r"^@[\w.\-]{2,}(?:\.\.\.|…)?$", re.UNICODE)  # @username (Roblox, Twitch, X...)
+_TRUNCATED = re.compile(r"(?:\.{2,}|…)$")
 _TAG_CHARS = re.compile(r"^[\w.\-\[\]#|~^]{3,24}$", re.UNICODE)
 
 _COMMON_WORDS = {
@@ -64,10 +71,30 @@ _COMMON_WORDS = {
 }
 
 
+def close_text(a: str, b: str, threshold: float = 0.8) -> bool:
+    if abs(len(a) - len(b)) > max(2, len(b) // 4):
+        return False
+    m = difflib.SequenceMatcher(None, a, b)
+    return m.real_quick_ratio() >= threshold and m.quick_ratio() >= threshold and m.ratio() >= threshold
+
+
 class RuleBasedClassifier:
     def __init__(self, known_names: Iterable[str] = (), ignore_words: Iterable[str] = ()):
         self._known = {normalize_name(n) for n in known_names if n and n.strip()}
         self._ignore = {normalize_name(w) for w in ignore_words}
+
+    def learn(self, name: str) -> bool:
+        """Remember (in memory only) a name found by another signal, e.g. a scoreboard column,
+        so later frames recognise it by its text even where the layout is not readable."""
+        norm = normalize_name(name)
+        if len(norm) < 3 or norm in self._known or norm in self._ignore:
+            return False
+        self._known.add(norm)
+        return True
+
+    @property
+    def known_count(self) -> int:
+        return len(self._known)
 
     def classify(self, region: TextRegion) -> Classification:
         text = region.text
@@ -80,6 +107,17 @@ class RuleBasedClassifier:
             return Classification(Category.PLAYER_NAME, 0.97, ["matches a user-declared name"])
         if self._known and any(k in norm for k in self._known if len(k) >= 4):
             return Classification(Category.PLAYER_NAME, 0.92, ["contains a user-declared name"])
+        stripped = text.strip()
+        if _HANDLE.match(stripped):
+            return Classification(Category.PLAYER_NAME, 0.95, ["@handle"])
+        if self._known:
+            head = _TRUNCATED.sub("", norm)
+            if head != norm and len(head) >= 4 and any(k.startswith(head) for k in self._known):
+                return Classification(Category.PLAYER_NAME, 0.93, ["truncated known name"])
+            if len(norm) >= 5 and any(len(k) >= 5 and close_text(norm, k) for k in self._known):
+                return Classification(Category.PLAYER_NAME, 0.93, ["close to a known name (OCR variant)"])
+        if _GROUPED_NUMBER.match(stripped) or _QUANTITY.match(stripped) or _DURATION.match(stripped):
+            return Classification(Category.NON_SENSITIVE, 0.7, ["number or game quantity"])
         if _IP.search(text):
             return Classification(Category.SERVER_INFO, 0.9, ["IP address pattern"])
         if _COORD.search(text):

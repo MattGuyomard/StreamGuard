@@ -65,6 +65,7 @@ class RegionCanvas(QGraphicsView):
     def set_image(self, pixmap: QPixmap | None) -> None:
         self.scene().clear()
         self._items.clear()
+        self._zone_items = []
         self._pix = None
         if pixmap is not None:
             self._pix = self.scene().addPixmap(pixmap)
@@ -83,6 +84,18 @@ class RegionCanvas(QGraphicsView):
             it = _RegionItem(r, r.id in suggested)
             self.scene().addItem(it)
             self._items[r.id] = it
+
+    def set_zones(self, rects: list[Rect]) -> None:
+        """Dashed overlays for user zones (e.g. name zones); replaced on each call."""
+        for it in getattr(self, "_zone_items", []):
+            if it.scene() is self.scene():
+                self.scene().removeItem(it)
+        self._zone_items = []
+        pen = QPen(QColor(theme.AMBER), 0, Qt.PenStyle.DashLine)
+        pen.setCosmetic(True)
+        pen.setWidth(2)
+        for r in rects:
+            self._zone_items.append(self.scene().addRect(QRectF(r.x, r.y, r.w, r.h), pen, QColor(240, 180, 67, 40)))
 
     def set_selected(self, region_id: str, selected: bool) -> None:
         it = self._items.get(region_id)

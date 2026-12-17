@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — 2026-12-17 — premier test sur une vraie vidéo
+- Détection par mise en page des classements (`classification/layout.py`), apprentissage des pseudos en mémoire, @noms, noms tronqués et variantes OCR.
+- Pré-analyse hors ligne (`VideoProtector.prescan`), report des pseudos non relus, interpolation entre keyframes, fenêtre de suivi élargie.
+- Zones de pseudos tracées dans le Video Lab + OCR limité aux zones ; alias élargis sur l'espace libre.
+- OCR en résolution native jusqu'en 4K ; règles des quantités de jeu ; audit plus strict sur les noms courts.
+- 72 tests. Résultat sur l'extrait réel : [[GAME-PROFILES]].
+
 ## 0.2.0 — 2026-12-17 — vidéo hors ligne (phase 2)
 - `streamguard.video` : sources/sorties vidéo (OpenCV/FFmpeg, MP4 sans audio), images immuables avec identifiant et horodatage, tampon borné.
 - OCR sur keyframes (toutes les K images et aux coupes) + suivi bidirectionnel ; détection de coupe et de changement de résolution ; zones perdues gardées en bloc opaque ; OCR en échec → écran neutre ; mode d'urgence.

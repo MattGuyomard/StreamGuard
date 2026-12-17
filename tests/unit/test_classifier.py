@@ -43,3 +43,29 @@ def test_common_words_not_sensitive():
 def test_manual_region_unknown():
     c = RuleBasedClassifier()
     assert c.classify(r(None)).category is Category.UNKNOWN
+
+
+def test_game_quantities_and_grouped_numbers_are_not_names_or_coordinates():
+    c = RuleBasedClassifier()
+    for t in ("46.8No", "9.35T", "16.16M", "+30.57B/s", "x1.2", "307,167", "1 250 000"):
+        assert c.classify(r(t)).category is Category.NON_SENSITIVE, t
+    assert c.classify(r("12, 34")).category is Category.COORDINATES
+    assert c.classify(r("Kettle77")).category is Category.PLAYER_NAME
+
+
+def test_learned_names_are_recognised_by_text_and_kept_in_memory_only():
+    c = RuleBasedClassifier()
+    assert c.classify(r("Talia")).category is not Category.PLAYER_NAME
+    assert c.learn("Talia") and not c.learn("talia") and not c.learn("ab")
+    assert c.classify(r("Talia")).category is Category.PLAYER_NAME
+    assert c.known_count == 1
+
+
+def test_handles_truncations_and_ocr_variants_of_known_names():
+    c = RuleBasedClassifier(["Harbor902", "Quill58213"])
+    assert c.classify(r("@Marlow7...")).category is Category.PLAYER_NAME
+    assert c.classify(r("Harbor...")).category is Category.PLAYER_NAME
+    assert c.classify(r("Harbor…")).category is Category.PLAYER_NAME
+    assert c.classify(r("Qu1ll58213")).category is Category.PLAYER_NAME
+    assert c.classify(r("Crystals")).category is not Category.PLAYER_NAME
+    assert c.classify(r("Settings")).category is not Category.PLAYER_NAME

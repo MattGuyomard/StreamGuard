@@ -25,7 +25,9 @@ import cv2
 import numpy as np
 
 from streamguard.anonymize.aliases import ReplacementMode
-from streamguard.classification.rules import Category, RuleBasedClassifier
+from streamguard.classification.layout import scoreboard_names
+from streamguard.anonymize.aliases import normalize_name
+from streamguard.classification.rules import Category, RuleBasedClassifier, close_text
 from streamguard.core.geometry import Rect
 from streamguard.core.types import RegionLevel, RegionSource, TextRegion, new_region_id
 from streamguard.pipeline.static_pipeline import RegionRequest, StaticImagePipeline
@@ -54,6 +56,17 @@ class VideoPolicy:
     mode: ReplacementMode = ReplacementMode.NUMBERED
     custom_text: str | None = None
     fixed_zones: list[Rect] = field(default_factory=list)  # always masked (e.g. minimap)
+    # Name zones, relative to the frame (x, y, w, h in 0..1), e.g. a scoreboard name column:
+    # every word read inside that contains a letter is treated as a name.
+    name_zones: list[tuple[float, float, float, float]] = field(default_factory=list)
+    zones_only: bool = False  # OCR only inside name_zones (faster; text elsewhere is NOT detected)
+    scoreboards: bool = True  # layout signal: name column of scoreboards / leaderboards
+    learn_names: bool = True  # names found by layout/zones are then recognised by text (memory only)
+
+
+def zone_rect(zone: tuple[float, float, float, float], width: int, height: int) -> Rect:
+    x, y, w, h = zone
+    return Rect(round(x * width), round(y * height), max(1, round(w * width)), max(1, round(h * height))).clip(width, height)
 
 
 @dataclass(slots=True)
@@ -61,6 +74,7 @@ class Detection:
     text: str | None
     rect: Rect
     held: bool = False  # lost track kept as an opaque block
+    age: int = 0  # keyframes since the OCR last read it (carried by tracking)
 
 
 @dataclass(slots=True)
@@ -154,17 +168,71 @@ class VideoProtector:
         dist = cv2.compareHist(prev_sig, cur_sig, cv2.HISTCMP_BHATTACHARYYA)
         return dist > self.cut_threshold
 
-    def _detect(self, frame: Frame) -> list[Detection]:
+    def _read_words(self, frame: Frame) -> list[tuple[str, Rect]]:
+        """OCR words of the frame, or only of the padded name zones when ``zones_only``."""
+        H, W = frame.image.shape[:2]
+        zones = [zone_rect(z, W, H) for z in self.policy.name_zones]
         try:
+            if self.policy.zones_only and zones:
+                words = []
+                for z in zones:
+                    crop = z.pad(8).clip(W, H)
+                    res = self.pipe.ocr.detect(np.ascontiguousarray(frame.image[crop.to_slices()]))
+                    words += [(w.text, Rect(w.rect.x + crop.x, w.rect.y + crop.y, w.rect.w, w.rect.h))
+                              for w in res.words]
+                return words
             res = self.pipe.ocr.detect(np.ascontiguousarray(frame.image))
         except Exception as exc:  # noqa: BLE001 - unknown scope: caller blocks the chunk
             raise _OcrFailed(exc.__class__.__name__) from exc
+        return [(w.text, w.rect) for w in res.words]
+
+    def _detect(self, frame: Frame) -> list[Detection]:
+        H, W = frame.image.shape[:2]
+        zones = [zone_rect(z, W, H) for z in self.policy.name_zones]
+        regions = [TextRegion(new_region_id("d"), rect.as_polygon(), text, 1.0, RegionSource.OCR, RegionLevel.WORD)
+                   for text, rect in self._read_words(frame) if text and any(ch.isalnum() for ch in text)]
+        board = scoreboard_names(regions) if self.policy.scoreboards else set()
         out = []
-        for w in res.words:
-            c = self.classifier.classify(w)
-            if c.category in self.policy.categories and c.score >= self.policy.min_score:
-                out.append(Detection(w.text, w.rect))
+        for region in regions:
+            text, rect = region.text, region.rect
+            c = self.classifier.classify(region)
+            cx, cy = rect.x + rect.w / 2, rect.y + rect.h / 2
+            in_zone = any(z.x <= cx < z.x + z.w and z.y <= cy < z.y + z.h for z in zones)
+            if in_zone and any(ch.isalpha() for ch in text):
+                # Name zone: confidentiality first, any word with a letter is treated as a name
+                # (a header or a quantity drawn inside the zone gets replaced too).
+                structural = True
+            elif region.id in board and Category.PLAYER_NAME in self.policy.categories:
+                structural = True
+            elif c.category in self.policy.categories and c.score >= self.policy.min_score:
+                structural = c.category is Category.PLAYER_NAME
+            else:
+                continue
+            if structural:
+                if self.policy.learn_names:
+                    self.classifier.learn(text)
+                rect = self._room_for_alias(region, regions, W)
+            out.append(Detection(text, rect))
         return out
+
+    @staticmethod
+    def _room_for_alias(region: TextRegion, regions: list[TextRegion], width: int) -> Rect:
+        """Widen a short name's box to the right, over free space only (up to the next word of
+        its row), so an alias such as "Joueur 12" is not shrunk to an unreadable size."""
+        r = region.rect
+        want = int(0.62 * r.h * 9)  # ~ width of "Joueur 00" at the same height
+        if r.w >= want:
+            return r
+        cy = r.y + r.h / 2
+        limit = width
+        for o in regions:
+            if o is region:
+                continue
+            orr = o.rect
+            if abs(orr.y + orr.h / 2 - cy) < 0.6 * max(r.h, orr.h) and orr.x >= r.x + r.w - 0.2 * r.h:
+                limit = min(limit, orr.x)
+        new_w = max(r.w, min(want, int(limit - r.h * 0.6) - r.x))
+        return Rect(r.x, r.y, new_w, r.h)
 
     @staticmethod
     def _merge(dets: list[Detection]) -> list[Detection]:
@@ -182,6 +250,34 @@ class VideoProtector:
         return merged
 
     # ------------------------------------------------------------------ chunk
+    @staticmethod
+    def _same_text(a: str | None, b: str | None) -> bool:
+        if not a or not b:
+            return False
+        a, b = normalize_name(a), normalize_name(b)
+        return a == b or (len(a) >= 5 and close_text(a, b))
+
+    def _carry(self, frames: list[Frame], start: list[Detection], end_frame: Frame,
+               end: list[Detection], min_score: float = 0.7, max_age: int = 2) -> int:
+        """Names seen at the previous keyframe but not re-read at this one (OCR misses small
+        or moving text from frame to frame) are tracked to this keyframe and kept, so a name
+        stays hidden while it remains visible (at most ``max_age`` keyframes without a new
+        reading, to avoid a stale track drifting onto the scene). Returns how many were carried."""
+        carried = 0
+        grays = [to_gray(f.image) for f in frames] + [to_gray(end_frame.image)]
+        for d in start:
+            if d.held or not d.text or d.age >= max_age or any(self._same_text(d.text, e.text) for e in end):
+                continue
+            tr = self.tracker.start(grays[0], d.rect)
+            for g in grays[1:]:
+                tr = self.tracker.step(tr, g)
+                if tr.lost:
+                    break
+            if not tr.lost and tr.score >= min_score:
+                end.append(Detection(d.text, tr.rect, age=d.age + 1))
+                carried += 1
+        return carried
+
     def _track_chunk(self, frames: list[Frame], start: list[Detection],
                      end_frame: Frame | None, end: list[Detection], end_inside: bool) -> list[list[Detection]]:
         """Regions per frame of ``frames`` (frames[0] is the start keyframe)."""
@@ -189,8 +285,41 @@ class VideoProtector:
         per: list[list[Detection]] = [[] for _ in range(n)]
         per[0].extend(start)
         grays = [to_gray(f.image) for f in frames]
-        # forward
-        for d in start:
+        # Texts read at both keyframes: interpolate their box (robust to camera motion, where
+        # template matching of small repeated rows can jump to the wrong row).
+        m = (n - 1 if end_inside else n) if end_frame is not None else 0
+        paired_start, paired_end = set(), set()
+        if m > 0:
+            for si, d in enumerate(start):
+                best, best_dist = None, None
+                for ei, e in enumerate(end):
+                    if ei in paired_end or not d.text or not e.text:
+                        continue
+                    if not self._same_text(d.text, e.text):
+                        continue
+                    dist = abs(d.rect.x - e.rect.x) + abs(d.rect.y - e.rect.y)
+                    if dist <= 6 * max(d.rect.h, e.rect.h) * m and (best_dist is None or dist < best_dist):
+                        best, best_dist = ei, dist
+                if best is None:
+                    continue
+                e = end[best]
+                paired_start.add(si)
+                paired_end.add(best)
+                ra, rb = d.rect, e.rect
+                step_move = max(abs(rb.x - ra.x), abs(rb.y - ra.y)) / m
+                pad = int(step_move / 2) + 2
+                # Fast motion: the interpolated box is uncertain, mask it opaquely instead of
+                # rendering an alias sized to a padded box.
+                uncertain = pad > 0.5 * max(ra.h, rb.h)
+                for i in range(1, min(n, m)):
+                    t = i / m
+                    r = Rect(round(ra.x + (rb.x - ra.x) * t), round(ra.y + (rb.y - ra.y) * t),
+                             round(ra.w + (rb.w - ra.w) * t), round(ra.h + (rb.h - ra.h) * t))
+                    per[i].append(Detection(d.text, r.pad(pad), held=uncertain))
+        # forward (texts only seen at the start keyframe)
+        for si, d in enumerate(start):
+            if si in paired_start:
+                continue
             tr: Track = self.tracker.start(grays[0], d.rect)
             for i in range(1, n):
                 tr = self.tracker.step(tr, grays[i])
@@ -207,7 +336,9 @@ class VideoProtector:
                 anchor_gray, first = grays[n - 1], n - 2
             else:
                 anchor_gray, first = to_gray(end_frame.image), n - 1
-            for d in end:
+            for ei, d in enumerate(end):
+                if ei in paired_end:
+                    continue
                 tr = self.tracker.start(anchor_gray, d.rect)
                 for i in range(first, 0, -1):
                     tr = self.tracker.step(tr, grays[i])
@@ -249,6 +380,32 @@ class VideoProtector:
         else:
             state = FrameState.PROTECTED
         return res.image, state, {"protect": ms}
+
+    # ------------------------------------------------------------------ offline pre-scan
+    def prescan(self, source: VideoSource, step: int | None = None,
+                progress: Callable[[int, int], None] | None = None,
+                cancel: Callable[[], bool] | None = None) -> int:
+        """Offline only: read every ``step``-th frame once to learn names (layout, zones,
+        @handles) before protecting, so a name is hidden from its first appearance even if
+        it is only recognisable later in the video. Best effort: an OCR failure here only
+        skips the frame (the protection pass stays fail-closed). Returns names learned."""
+        step = step or max(2, self.k * 2)
+        before = self.classifier.known_count
+        total = source.info.frame_count
+        try:
+            for frame in source.frames():
+                if cancel and cancel():
+                    break
+                if frame.frame_id % step == 0:
+                    try:
+                        self._detect(frame)
+                    except _OcrFailed:
+                        log.warning("pre-scan: OCR failed on frame %d, skipped", frame.frame_id)
+                if progress:
+                    progress(frame.frame_id + 1, total)
+        finally:
+            source.close()
+        return self.classifier.known_count - before
 
     # ------------------------------------------------------------------ main loop
     def process(self, source: VideoSource, sink: VideoSink,
@@ -300,6 +457,8 @@ class VideoProtector:
                 return
             t = time.perf_counter()
             try:
+                if end_frame is not None and end_dets is not None and not end_inside:
+                    self._carry(buf, start_dets, end_frame, end_dets)
                 per = self._track_chunk(buf, start_dets, end_frame, end_dets or [], end_inside)
             except Exception as exc:  # noqa: BLE001
                 rep.errors.append(f"tracking failed ({exc.__class__.__name__}), chunk blocked")

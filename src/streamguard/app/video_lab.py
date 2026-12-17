@@ -7,18 +7,19 @@ from pathlib import Path
 
 import cv2
 from PySide6.QtCore import Qt, QThreadPool
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
                                QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSlider,
                                QSpinBox, QSplitter, QTextBrowser, QVBoxLayout, QWidget)
 
 from streamguard.anonymize.aliases import ReplacementMode
 from streamguard.app import theme
-from streamguard.app.canvas import ImageView
+from streamguard.app.canvas import ImageView, RegionCanvas
 from streamguard.app.qt_utils import Task, bgr_to_pixmap
 from streamguard.app.test_lab import MODE_LABELS
 from streamguard.video.audit import AuditResult, audit_frames, iter_video
 from streamguard.video.frames import VIDEO_EXTENSIONS, VideoError, VideoFileSink, VideoFileSource
-from streamguard.video.protector import FrameState, VideoPolicy, VideoProtector, VideoReport
+from streamguard.core.geometry import Rect
+from streamguard.video.protector import FrameState, VideoPolicy, VideoProtector, VideoReport, zone_rect
 
 STATE_COLORS = {FrameState.PROTECTED: theme.ACCENT, FrameState.DEGRADED: theme.AMBER, FrameState.BLOCKED: theme.RED}
 
@@ -55,6 +56,8 @@ class VideoLabPage(QWidget):
         self._cancel = threading.Event()
         self._busy = False
         self._readers: tuple[_Reader, _Reader] | None = None
+        self._size: tuple[int, int] | None = None  # source (w, h)
+        self._zones: list[tuple[float, float, float, float]] = []  # relative name zones
         self._build()
         self._refresh()
 
@@ -111,7 +114,8 @@ class VideoLabPage(QWidget):
         l1.setObjectName("hint")
         l2 = QLabel("Sortie protégée")
         l2.setObjectName("hint")
-        self.view_src, self.view_out = ImageView(), ImageView()
+        self.view_src, self.view_out = RegionCanvas(), ImageView()
+        self.view_src.manualRegionDrawn.connect(self._on_zone_drawn)
         col1.addWidget(l1)
         col1.addWidget(self.view_src, 1)
         col2.addWidget(l2)
@@ -167,6 +171,28 @@ class VideoLabPage(QWidget):
         self.custom.setPlaceholderText("Texte personnalisé")
         form.addRow("", self.custom)
         rv.addLayout(form)
+        zl = QHBoxLayout()
+        self.btn_zone = QPushButton("Tracer une zone de pseudos")
+        self.btn_zone.setCheckable(True)
+        self.btn_zone.setToolTip("Glissez sur l'original autour d'une colonne de pseudos (classement, liste de joueurs).\n"
+                                 "Tout mot lu dans la zone qui contient une lettre est traité comme un pseudo : tracez la colonne des pseudos seule.")
+        self.btn_zone.toggled.connect(self._toggle_zone_mode)
+        self.btn_clear_zones = QPushButton("Effacer")
+        self.btn_clear_zones.clicked.connect(self._clear_zones)
+        zl.addWidget(self.btn_zone, 1)
+        zl.addWidget(self.btn_clear_zones)
+        rv.addLayout(zl)
+        self.zones_only = QCheckBox("OCR seulement dans les zones (plus rapide)")
+        self.zones_only.setToolTip("Le texte hors des zones n'est alors pas détecté du tout.")
+        rv.addWidget(self.zones_only)
+        self.prescan = QCheckBox("Pré-analyse : apprendre les pseudos sur toute la vidéo")
+        self.prescan.setChecked(True)
+        self.prescan.setToolTip("Lit la vidéo une première fois pour repérer les pseudos (classements, zones, @noms),\n"
+                                "puis les masque dès leur première apparition. Plus lent (deux passes).")
+        rv.addWidget(self.prescan)
+        self.zone_label = QLabel("Aucune zone de pseudos")
+        self.zone_label.setObjectName("hint")
+        rv.addWidget(self.zone_label)
         note = QLabel("Les pseudos restent en mémoire et ne sont pas enregistrés. L'audio n'est pas recopié.")
         note.setObjectName("hint")
         note.setWordWrap(True)
@@ -189,6 +215,10 @@ class VideoLabPage(QWidget):
 
     def _refresh(self) -> None:
         has = self._src_path is not None
+        self.btn_zone.setEnabled(has and not self._busy)
+        self.btn_clear_zones.setEnabled(bool(self._zones) and not self._busy)
+        self.zones_only.setEnabled(bool(self._zones) and not self._busy)
+        self.zone_label.setText(f"{len(self._zones)} zone(s) de pseudos" if self._zones else "Aucune zone de pseudos")
         done = self._report is not None and self._out_path is not None
         self.btn_open.setEnabled(not self._busy)
         self.btn_run.setEnabled(has and not self._busy)
@@ -211,6 +241,39 @@ class VideoLabPage(QWidget):
                 r.close()
         self._readers = None
 
+    # ------------------------------------------------------------------ name zones
+    def _toggle_zone_mode(self, on: bool) -> None:
+        self.view_src.manual_mode = on
+        if on:
+            self._status("Glissez sur l'image originale autour des pseudos.")
+
+    def _on_zone_drawn(self, rect: Rect) -> None:
+        if not self._size:
+            return
+        w, h = self._size
+        r = rect.clip(w, h)
+        if r.is_empty:
+            return
+        self._zones.append((r.x / w, r.y / h, r.w / w, r.h / h))
+        self.btn_zone.setChecked(False)
+        self._draw_zones()
+        self._refresh()
+
+    def _clear_zones(self) -> None:
+        self._zones = []
+        self.zones_only.setChecked(False)
+        self._draw_zones()
+        self._refresh()
+
+    def set_name_zones(self, zones: list[tuple[float, float, float, float]]) -> None:
+        self._zones = list(zones)
+        self._draw_zones()
+        self._refresh()
+
+    def _draw_zones(self) -> None:
+        if self._size:
+            self.view_src.set_zones([zone_rect(z, *self._size) for z in self._zones])
+
     # ------------------------------------------------------------------ actions
     def open_video(self) -> None:
         exts = " ".join(f"*{e}" for e in VIDEO_EXTENSIONS)
@@ -229,6 +292,8 @@ class VideoLabPage(QWidget):
         src.close()
         self._close_readers()
         self._src_path, self._out_path, self._report, self._audit = path, None, None, None
+        self._size = (info.width, info.height)
+        self._zones = []
         self.view_src.set_image(bgr_to_pixmap(first.image) if first else None)
         self.view_out.set_image(None)
         self._set_chip(f"{info.width}×{info.height} · {info.fps:.0f} i/s · {info.frame_count} images", "idle")
@@ -241,9 +306,9 @@ class VideoLabPage(QWidget):
         if not self._src_path or self._busy:
             return
         names = self._names()
-        if not names and self.min_score.value() >= 0.9:
+        if not names and not self._zones and self.min_score.value() >= 0.9:
             ok = QMessageBox.question(self, "Aucun pseudo déclaré",
-                                      "Sans pseudo déclaré et avec un seuil de 0,9, presque rien ne sera masqué. "
+                                      "Sans pseudo déclaré, sans zone de pseudos et avec un seuil de 0,9, presque rien ne sera masqué. "
                                       "Continuer quand même ?")
             if ok != QMessageBox.StandardButton.Yes:
                 return
@@ -257,8 +322,10 @@ class VideoLabPage(QWidget):
             QMessageBox.warning(self, "Chemin refusé", "La sortie ne peut pas écraser la vidéo originale.")
             return
         policy = VideoPolicy(known_names=names, min_score=self.min_score.value(), mode=mode,
-                             custom_text=self.custom.text().strip() or None)
+                             custom_text=self.custom.text().strip() or None, name_zones=list(self._zones),
+                             zones_only=self.zones_only.isChecked() and bool(self._zones))
         interval = self.interval.value()
+        prescan = self.prescan.isChecked()
         self._close_readers()
         self._cancel.clear()
         self._busy = True
@@ -269,6 +336,8 @@ class VideoLabPage(QWidget):
             src = VideoFileSource(src_path)
             sink = VideoFileSink(out_path, src.info.fps, (src.info.width, src.info.height))
             prot = VideoProtector(self._pipe(), policy, keyframe_interval=interval)
+            if prescan:
+                prot.prescan(VideoFileSource(src_path), progress=progress, cancel=self._cancel.is_set)
             return prot.process(src, sink, progress=progress, cancel=self._cancel.is_set)
 
         self._pending_out = out
@@ -351,6 +420,7 @@ class VideoLabPage(QWidget):
             return
         a, b = self._readers[0].get(i), self._readers[1].get(i)
         self.view_src.set_image(bgr_to_pixmap(a) if a is not None else None)
+        self._draw_zones()
         self.view_out.set_image(bgr_to_pixmap(b) if b is not None else None)
         st = self._report.frames[i] if self._report and i < len(self._report.frames) else None
         if st:

@@ -134,3 +134,84 @@ def test_emergency_slate_replaces_everything(clip, ocr_backend, font_library):
     sink = ListSink()
     report = prot.process(ListSource(clip.frames[:5], clip.fps), sink)
     assert all(s.state is FrameState.BLOCKED for s in report.frames)
+
+
+@pytest.fixture(scope="module")
+def board(font_library):
+    from streamguard.testing.synthetic_video import generate_scoreboard
+
+    return generate_scoreboard(font_library)
+
+
+def _read_all(ocr, image):
+    read = ocr.detect(np.array(image))
+    return [w.text for w in read.words + read.lines]
+
+
+@pytest.mark.parametrize("zones_only", [False, True])
+def test_name_zone_hides_undeclared_names_and_keeps_numbers(board, ocr_backend, font_library, zones_only):
+    pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
+    policy = VideoPolicy(name_zones=[board.name_zone], zones_only=zones_only)  # no declared name
+    sink = ListSink()
+    report = VideoProtector(pipe, policy, keyframe_interval=4).process(ListSource(board.frames, board.fps), sink)
+    assert report.frames_out == len(board.frames)
+    for f in sink.frames[::3]:
+        texts = _read_all(ocr_backend, f.image)
+        for name in board.names:
+            assert not any(text_matches(t, name) for t in texts), (f.frame_id, name)
+    # Quantities outside the name column stay untouched (not mistaken for names).
+    texts = _read_all(ocr_backend, sink.frames[0].image)
+    assert sum(any(text_matches(t, n) for t in texts) for n in board.numbers) >= 3
+
+
+def test_text_rules_alone_miss_plain_names(board, ocr_backend, font_library):
+    """Documents why the layout signal exists: plain names are invisible to text rules."""
+    pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
+    sink = ListSink()
+    VideoProtector(pipe, VideoPolicy(scoreboards=False), keyframe_interval=4).process(
+        ListSource(board.frames[:4], board.fps), sink)
+    texts = _read_all(ocr_backend, sink.frames[0].image)
+    assert any(text_matches(t, n) for n in board.names for t in texts)
+
+
+def test_scoreboard_layout_hides_undeclared_names_without_any_zone(board, ocr_backend, font_library):
+    pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
+    sink = ListSink()
+    VideoProtector(pipe, VideoPolicy(), keyframe_interval=4).process(ListSource(board.frames, board.fps), sink)
+    for f in sink.frames[::3]:
+        texts = _read_all(ocr_backend, f.image)
+        assert not any(text_matches(t, n) for n in board.names for t in texts), f.frame_id
+    texts = _read_all(ocr_backend, sink.frames[0].image)
+    assert sum(any(text_matches(t, n) for t in texts) for n in board.numbers) >= 3
+
+
+def test_prescan_hides_a_name_before_the_scoreboard_reveals_it(board, ocr_backend, font_library):
+    """A plain name shown alone (frames 0-5) is only recognisable once the scoreboard appears
+    (frames 6+). The offline pre-scan learns it first, so it is hidden from frame 0."""
+    from PIL import Image
+
+    from streamguard.testing.synthetic import draw_text
+
+    frames = []
+    for i, f in enumerate(board.frames):
+        if i < 6:
+            img = Image.fromarray(np.ascontiguousarray(board.frames[i][:, :, ::-1]))
+            base = np.asarray(img).copy()
+            base[30:180, 380:] = (base[30:180, 380:] * 0.0 + 40).astype(np.uint8)  # hide the board
+            img = Image.fromarray(base)
+            draw_text(img, (40, 250), board.names[0], font_library.default(), 26, (250, 250, 250))
+            frames.append(np.asarray(img)[:, :, ::-1].copy())
+        else:
+            frames.append(f)
+    pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
+
+    def first_frame_leaks(prescan: bool) -> bool:
+        prot = VideoProtector(pipe, VideoPolicy(), keyframe_interval=4)
+        if prescan:
+            assert prot.prescan(ListSource(frames, board.fps), step=2) >= len(board.names) - 1
+        sink = ListSink()
+        prot.process(ListSource(frames, board.fps), sink)
+        return any(text_matches(t, board.names[0]) for t in _read_all(ocr_backend, sink.frames[0].image))
+
+    assert first_frame_leaks(prescan=False)  # documents the problem
+    assert not first_frame_leaks(prescan=True)

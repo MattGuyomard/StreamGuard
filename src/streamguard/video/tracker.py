@@ -28,7 +28,7 @@ class Track:
 
 
 class TemplateTracker:
-    def __init__(self, min_score: float = 0.55, search_ratio: float = 1.5, min_margin: int = 16):
+    def __init__(self, min_score: float = 0.55, search_ratio: float = 4.0, min_margin: int = 16):
         self.min_score = min_score
         self.search_ratio = search_ratio
         self.min_margin = min_margin

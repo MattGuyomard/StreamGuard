@@ -1,9 +1,9 @@
 # État du projet
 
-- Phase active : **2 — vidéo hors ligne**, livrée sur la branche `feat/phase1-static-engine` (v0.2.0, voir [[HANDOFF]]). Phase 1 (image) livrée en 0.1.0.
+- Phase active : **2 — vidéo hors ligne**, v0.3.0 sur la branche `feat/phase1-static-engine` : premier test sur une vraie vidéo (Roblox), voir [[GAME-PROFILES]] et [[HANDOFF]].
 - Code : moteur image + moteur vidéo (`src/streamguard/video/`), Test Lab et Video Lab PySide6.
-- Tests : 58 tests (`.\run_tests.bat`), voir [[TESTING]]. Benchmarks synthétiques : image 80/80 détectés, 0 fuite ; vidéo 0 fuite sur 96 images, 2-6 i/s en 480×270 selon K ([[BENCHMARKS]]).
-- Jeux : **aucun testé**. Aucune compatibilité revendiquée ([[GAME-PROFILES]]).
+- Tests : 72 tests (`.\run_tests.bat`), voir [[TESTING]]. Benchmarks synthétiques : image 80/80 détectés, 0 fuite ; vidéo 0 fuite sur 96 images, 2-6 i/s en 480×270 selon K ([[BENCHMARKS]]).
+- Jeux : un extrait Roblox de 7 s testé : pseudos lisibles −89 %, pas zéro. Aucune compatibilité revendiquée ([[GAME-PROFILES]]).
 - Environnement : Python 3.12.10 (per-user, `py install 3.12`), `.venv` dans le projet, dépendances figées dans `requirements.lock.txt`.
 - Prochain jalon : valider image et vidéo sur de vraies captures / vidéos de jeux (fournies par l'utilisateur, hors Git), puis phase 3 (capture directe Windows).
 - Blocages : aucun technique. Décisions utilisateur ouvertes : licence du produit (D017).
@@ -12,6 +12,9 @@
 Désactivé par l'utilisateur le 2026-12-17 (`docs/.obsidian/core-plugins.json` : `"sync": false`, vérifié).
 
 ## Journal
+### 2026-12-17 — Claude (vraie vidéo)
+- Extrait Roblox fourni par l'utilisateur (hors Git). Constats et correctifs : OCR natif, mise en page des classements, apprentissage des pseudos, pré-analyse, suivi. Décisions D024-D028, limites L013-L017, bugs B008-B011.
+
 ### 2026-12-17 — Claude (phase 2)
 - Moteur vidéo hors ligne, Video Lab, audit OCR, `tools/benchmark_video.py`. Décisions D019-D023, limites L009-L012, bugs B006-B007. Voir [[CHANGELOG]] 0.2.0.
 - Commandes : `.\run_tests.bat` (58 tests), `tools\benchmark_video.py` (K=2/4/8 : 0 fuite, 2,0/3,6/6,3 i/s).

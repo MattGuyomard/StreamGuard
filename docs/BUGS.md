@@ -15,6 +15,11 @@
 | L010 | Suivi par translation seule : pas d'échelle, rotation ni perspective ; piste perdue → bloc opaque | Esthétique | Ouvert |
 | L011 | Quand un texte disparaît, le bloc opaque reste jusqu'à la keyframe suivante (images « secours ») | Esthétique | Attendu |
 | L012 | Vidéo sans audio en sortie ; débit ≈ 2-6 i/s en 480×270 CPU, pas de temps réel | Fonctionnel / performance | Phase 3/6 |
+| L013 | Vraie vidéo : panneaux 3D lointains (texte < 12 px, perspective) partiellement lus par l'OCR, donc partiellement masqués | Confidentialité | Ouvert |
+| L014 | Panneau d'interface qui glisse (animation d'ouverture) : blocs au mauvais endroit pendant 1-2 images | Confidentialité | Ouvert |
+| L015 | Signal de mise en page : pseudos en plusieurs mots ne gardent que le dernier mot ; panneaux de statistiques masqués à tort | Esthétique / confidentialité | Ouvert |
+| L016 | Pré-analyse = deux passes OCR ; impossible en direct | Performance | Attendu |
+| L017 | Alias de taille et graisse variables d'une ligne à l'autre (police estimée par mot) | Esthétique | Ouvert |
 
 ## Bugs corrigés pendant le développement
 | ID | Reproduction | Correctif | Test de régression |
@@ -26,6 +31,10 @@
 | B005 | Désinstaller `PySide6`/`Addons` cassait les DLL partagées d'Essentials | Réinstallation forcée d'Essentials ; lock ne contient qu'Essentials | `setup.bat` + selfcheck |
 | B006 | Vidéo : le cache de police d'un texte était réutilisé après une coupe → mauvaise police en scène B | Keyframes sans indice (rafraîchissent le cache), cache vidé à la coupe | vérification visuelle + `test_scene_cut_detected_and_no_stale_mask` |
 | B007 | Bouton « Protéger » : `clicked(bool)` passait `False` comme chemin de sortie → aucune action | Slot via lambda | `test_video_lab_end_to_end` |
+| B008 | Quantités de jeu (« 46.8No », « 100.05QnDe », « 2d 18h ») prises pour des pseudos, « 307,167 » pour des coordonnées | Règles quantités, nombres groupés, durées | `test_game_quantities_and_grouped_numbers_are_not_names_or_coordinates` |
+| B009 | OCR plein cadre réduit à 2000 px : petits textes 1440p perdus | `max_side_len` 4096 (D024) | mesure sur l'extrait réel |
+| B010 | Suivi décroché par une caméra rapide → bloc de secours à côté du pseudo, alias géant sur boîte élargie | Fenêtre 4 h, interpolation, boîte incertaine masquée (D027) | tests vidéo + extrait réel |
+| B011 | Audit : un nom court de 4 lettres détecté dans « Settings » (correspondance floue sur nom court) | Noms ≤ 4 caractères : mot exact | `test_short_names_need_an_exact_word_long_names_are_fuzzy` |
 
 ## Risques
 | Risque | Mitigation | Statut |
