@@ -15,6 +15,7 @@ import numpy as np
 
 from streamguard.core.errors import OcrUnavailableError
 from streamguard.core.geometry import Rect
+from streamguard.core.profiling import PROFILER
 from streamguard.core.types import OcrResult, RegionLevel, RegionSource, TextRegion, new_region_id
 from streamguard.ocr.base import OcrBackend
 
@@ -64,6 +65,23 @@ class RapidOcrBackend(OcrBackend):
         except Exception:  # noqa: BLE001
             return False
 
+    def detect_boxes(self, image_bgr: np.ndarray) -> list[Rect]:
+        """Text presence only (detection model, no recognition): axis-aligned line boxes."""
+        if image_bgr is None or image_bgr.ndim != 3 or image_bgr.shape[2] != 3:
+            raise ValueError("expected a BGR uint8 image")
+        self.warmup()
+        t0 = time.perf_counter()
+        try:
+            with self._lock:
+                res = self._engine(np.ascontiguousarray(image_bgr), use_det=True, use_cls=False, use_rec=False)
+        except Exception as exc:  # noqa: BLE001
+            raise OcrUnavailableError(f"RapidOCR failed: {exc.__class__.__name__}") from exc
+        PROFILER.add("ocr.det_only", (time.perf_counter() - t0) * 1000)
+        boxes = getattr(res, "boxes", None)
+        if boxes is None:
+            return []
+        return [Rect.from_points(_poly(b)) for b in boxes]
+
     def detect(self, image_bgr: np.ndarray) -> OcrResult:
         if image_bgr is None or image_bgr.ndim != 3 or image_bgr.shape[2] != 3:
             raise ValueError("expected a BGR uint8 image")
@@ -72,9 +90,15 @@ class RapidOcrBackend(OcrBackend):
         t0 = time.perf_counter()
         try:
             with self._lock:
-                res = self._engine(np.ascontiguousarray(image_bgr), return_word_box=True)
+                res = self._engine(np.ascontiguousarray(image_bgr), use_det=True, use_cls=True, use_rec=True,
+                                   return_word_box=True)  # explicit: RapidOCR keeps the last flags
         except Exception as exc:  # noqa: BLE001
             raise OcrUnavailableError(f"RapidOCR failed: {exc.__class__.__name__}") from exc
+        el = getattr(res, "elapse_list", None)
+        if el and len(el) == 3:
+            for name, sec in zip(("ocr.det", "ocr.cls", "ocr.rec"), el):
+                PROFILER.add(name, (sec or 0.0) * 1000)
+        PROFILER.add("ocr.call", (time.perf_counter() - t0) * 1000)
         out = OcrResult(self.name, (w, h))
         boxes = getattr(res, "boxes", None)
         if boxes is None or len(boxes) == 0:

@@ -2,14 +2,14 @@
 
 ## Dernier relais
 - Date et agent : 2026-12-17, Claude.
-- Branche / commit : `feat/phase1-static-engine`, v0.5.0. Pas de PR.
-- Tâche et statut : itération 0.5 (compréhension de l'interface, identité persistante, rendu validé, panneaux 3D, GPU). Mesures : [[BENCHMARKS]] 0.5.0.
-- Fichiers clés : `classification/rules.py` (`learnable`, consensus, fragments), `anonymize/aliases.py` (`skeleton`, `same_player`, `link`), `video/protector.py` (`_bounds`, `_link_cards`, `_column_members`, `_column_fonts`, `_planar_forward`), `video/tracker.py` (`PlanarTracker`), `ocr/rapidocr_backend.py` (DirectML), `render/text_renderer.py` (hauteur bornée).
-- Commandes et résultats : `.venv\Scripts\python -m pytest tests` → 86 passed. Scripts de mesure sur la vraie vidéo hors dépôt.
+- Branche / commit : `feat/phase1-static-engine`, v0.6.0. Pas de PR.
+- Tâche et statut : itération 0.6 (architecture compatible temps réel : profiler, découpler, anticiper). Mesures : [[BENCHMARKS]] 0.6.0, options GPU : [[GPU-OPTIONS]].
+- Fichiers clés : `core/profiling.py` (PROFILER), `tools/profile_video.py`, `video/protector.py` (file d'anticipation `pending`, `drain`, `propagate_back`), `ocr/incremental.py` (prototype désactivé), `ocr/rapidocr_backend.py` (`detect_boxes`, réglages explicites), `render/text_renderer.py` (largeur bornée, cache de calques).
+- Commandes et résultats : `.venv\Scripts\python -m pytest tests` → 90 passed ; `tools\profile_video.py VIDEO` ; `tools\benchmark_video.py --intervals 4` → 0 fuite.
 - Prochaine action exacte :
-  1. Premières images en rotation rapide (la majorité des fuites restantes).
-  2. Vitesse : rendu/effacement GPU et boucles découplées (OCR asynchrone), OCR limité aux régions changées (L021).
-  3. Alias long contre bouton « + » des cartes ; lignes très déformées (L020). Puis phase 3 (capture Windows).
+  1. Prototype de capture Windows en direct (Windows Graphics Capture ou DXGI, licence à vérifier avant installation) avec trois boucles : capture → file bornée, détection/OCR asynchrone, composition à cadence fixe ; mesurer la latence réelle, jeu lancé.
+  2. Rendu : ne pas recalculer style/masque/fond d'un pseudo bien suivi (réutiliser le calque et un fond estimé), viser < 5 ms par région.
+  3. OCR : tester CUDA EP dans un venv séparé (accord requis : ~1-2 Go) ; reprendre l'OCR incrémental seulement pour les HUD fixes.
 - Travail non commité à préserver : aucun.
 
 ## Reprise rapide

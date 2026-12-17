@@ -37,8 +37,36 @@ class RenderInfo:
 
 
 class TextRenderer:
-    def __init__(self, fonts: FontLibrary):
+    def __init__(self, fonts: FontLibrary, cache_size: int = 512):
         self.fonts = fonts
+        # Rendered alias layers (RGBA) by text + font + size + quantised colours: in video the
+        # same alias is drawn on every frame; drawing it once saves the FreeType work (D045).
+        self.cache_size = cache_size
+        self._layers: dict = {}
+        self.cache_hits = 0
+        self.cache_misses = 0
+
+    @staticmethod
+    def _draw(text, font, bbox, margin, stroke, sdx, sdy, fill, outline, shadow, condense) -> np.ndarray:
+        l, t, r, b = bbox
+        lw, lh = (r - l) + 2 * margin, (b - t) + 2 * margin
+        layer = Image.new("RGBA", (max(1, lw), max(1, lh)), (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        ox, oy = margin - l, margin - t
+        if shadow is not None:
+            d.text((ox + sdx, oy + sdy), text, font=font, fill=shadow + (255,),
+                   stroke_width=stroke, stroke_fill=shadow + (255,))
+        if stroke:
+            d.text((ox, oy), text, font=font, fill=fill + (255,), stroke_width=stroke,
+                   stroke_fill=outline + (255,))
+        else:
+            d.text((ox, oy), text, font=font, fill=fill + (255,))
+        arr = np.asarray(layer).astype(np.float32)
+        if condense < 1.0:
+            arr = cv2.resize(arr, (max(1, int(round(arr.shape[1] * condense))), arr.shape[0]),
+                             interpolation=cv2.INTER_AREA)
+        arr.setflags(write=False)
+        return arr
 
     def _font(self, analysis: StyleAnalysis):
         st = analysis.style
@@ -56,7 +84,10 @@ class TextRenderer:
         stroke = st.outline_width_px if st.outline_rgb is not None else 0
         sdx, sdy = st.shadow_offset_px if st.shadow_rgb is not None else (0, 0)
         anchor = analysis.ink_rect if not analysis.ink_rect.is_empty else analysis.inner
-        avail = max(4, max_rect.x2 - anchor.x - 1)
+        # Width: up to the end of the original text (plus a small margin), never beyond the
+        # cleared zone: the zone's padding can reach a neighbouring button or icon (D045).
+        right = min(max_rect.x2, anchor.x2 + max(2, int(0.25 * anchor.h)))
+        avail = max(4, right - anchor.x - 1)
 
         font = load_font(cand.path, size)
         l, t, r, b = font.getbbox(text, stroke_width=stroke)
@@ -85,22 +116,19 @@ class TextRenderer:
             fitted = fitted and size >= 6
         cap_top = font.getbbox("H")[1]
         margin = stroke + max(abs(sdx), abs(sdy)) + 4
-        lw, lh = (r - l) + 2 * margin, (b - t) + 2 * margin
-        layer = Image.new("RGBA", (max(1, lw), max(1, lh)), (0, 0, 0, 0))
-        d = ImageDraw.Draw(layer)
         ox, oy = margin - l, margin - t
-        if st.shadow_rgb is not None:
-            d.text((ox + sdx, oy + sdy), text, font=font, fill=st.shadow_rgb + (255,),
-                   stroke_width=stroke, stroke_fill=st.shadow_rgb + (255,))
-        if stroke:
-            d.text((ox, oy), text, font=font, fill=st.fill_rgb + (255,), stroke_width=stroke,
-                   stroke_fill=st.outline_rgb + (255,))
+        q = lambda c: None if c is None else tuple(int(v) // 4 * 4 for v in c)  # noqa: E731
+        key = (text, cand.path, size, stroke, sdx, sdy, q(st.fill_rgb),
+               q(st.outline_rgb) if stroke else None, q(st.shadow_rgb), round(condense, 3))
+        arr = self._layers.get(key)
+        if arr is None:
+            arr = self._draw(text, font, (l, t, r, b), margin, stroke, sdx, sdy, key[6], key[7], key[8], condense)
+            if len(self._layers) >= self.cache_size:
+                self._layers.pop(next(iter(self._layers)))
+            self._layers[key] = arr
+            self.cache_misses += 1
         else:
-            d.text((ox, oy), text, font=font, fill=st.fill_rgb + (255,))
-        arr = np.asarray(layer).astype(np.float32)
-        if condense < 1.0:
-            arr = cv2.resize(arr, (max(1, int(round(arr.shape[1] * condense))), arr.shape[0]),
-                             interpolation=cv2.INTER_AREA)
+            self.cache_hits += 1
         # Image position of the layer so that the glyph cap top / left bearing match the original.
         px = int(round(anchor.x - (margin) * condense + 0))  # layer x0 maps to glyph left - margin
         py = int(round(anchor.y - (oy + cap_top)))

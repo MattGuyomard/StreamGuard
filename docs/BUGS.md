@@ -24,6 +24,7 @@
 | L019 | OCR de chaque image pendant les mouvements rapides : 0,35 i/s sur CPU en 1440p | Performance | Réduit en 0.5.0 : 0,73 i/s (GPU DirectML) ; 60 i/s non atteint |
 | L020 | Une ligne de classement très déformée (lue en morceaux mélangés) peut donner un alias partiellement dessiné | Esthétique | Ouvert |
 | L021 | Le GPU n'accélère que l'OCR ; effacement, rendu et relecture restent sur CPU (≈ 0,6-1,6 s par keyframe) | Performance | Ouvert (rendu GPU, boucles découplées) |
+| L022 | Le tampon d'anticipation ajoute 1 s de latence (30 images à 30 i/s) et ~0,5 Go en 1440p ; son suivi arrière coûte ~0,7 s par keyframe concernée | Performance | Ouvert (asynchrone en direct, profondeur réglable) |
 
 ## Bugs corrigés pendant le développement
 | ID | Reproduction | Correctif | Test de régression |
@@ -42,6 +43,8 @@
 
 | B012 | « and », « Auto », « YOU », « party », « use » appris comme pseudos par la pré-analyse, puis remplacés partout (panneau Free Rewards) | Apprentissage filtré (D037) | 0.5.0 |
 | B013 | Nom affiché et @id d'une carte People : boîtes OCR qui se chevauchent, deux alias dessinés l'un sur l'autre | Bornes par ligne + cartes liées (D039, D040) | 0.5.0 |
+| B014 | RapidOCR garde les réglages du dernier appel : après une détection seule, la lecture suivante ne reconnaissait plus rien (OCR « en échec », images bloquées) | Réglages explicites à chaque appel | 0.6.0 |
+| B015 | `benchmark_video.py` / `benchmark_static.py` cherchaient le paquet `onnxruntime` (remplacé par `onnxruntime-directml`) | Versions lues sans échec | 0.6.0 |
 
 ## Risques
 | Risque | Mitigation | Statut |

@@ -48,7 +48,7 @@ def test_every_frame_is_emitted_in_order_with_timestamps(run, clip):
     pts = [f.pts_ms for f in sink.frames]
     assert pts == sorted(pts)
     assert report.frames_in == report.frames_out == len(clip.frames)
-    assert report.max_buffered <= 4 + 2  # bounded lookahead buffer
+    assert report.max_buffered <= 4 + 2 + VideoPolicy().lookahead_frames  # bounded: chunk + look-ahead queue
 
 
 def test_no_name_readable_in_any_frame(run, clip, ocr_backend):

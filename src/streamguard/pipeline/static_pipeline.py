@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from streamguard.core.profiling import PROFILER
 from streamguard.anonymize.aliases import AliasManager, ReplacementMode, normalize_name
 from streamguard.classification.layout import scoreboard_names
 from streamguard.classification.rules import Category, Classification, RuleBasedClassifier
@@ -145,7 +146,8 @@ class StaticImagePipeline:
             if not requests:
                 return ProtectionResult(image_bgr.copy(), OutputState.UNPROTECTED_BY_USER, [],
                                         np.zeros((H, W), bool), {"total": _ms(t0)})
-            out = image_bgr.copy()
+            with PROFILER.stage("copy.frame"):
+                out = image_bgr.copy()
             allowed = np.zeros((H, W), bool)
             forbidden = np.zeros((H, W), bool)
             for r in [q.region for q in requests] + list(known_regions or []):
@@ -186,11 +188,13 @@ class StaticImagePipeline:
             rep.style = analysis.style.summary()
             rep.font_match = analysis.style.font
             rep.timings_ms["style"] = _ms(t)
+            PROFILER.add("render.style", rep.timings_ms["style"])
 
             t = time.perf_counter()
             mask = build_removal_mask(original.shape, analysis, self.config.protection.mask_padding_ratio)
             zone = mask_bbox(mask).union(fallback_zone)
             rep.timings_ms["mask"] = _ms(t)
+            PROFILER.add("render.mask", rep.timings_ms["mask"])
 
             if req.mode is ReplacementMode.MASK:
                 rep.status, rep.method, rep.verification = RegionStatus.MASKED, "opaque", "disabled"
@@ -200,6 +204,7 @@ class StaticImagePipeline:
             rec = self.reconstructor.remove(out, mask, analysis, forbidden)
             rep.method = rec.method
             rep.timings_ms["reconstruction"] = _ms(t)
+            PROFILER.add("render.background", rep.timings_ms["reconstruction"])
             if not rec.quality_ok:
                 return self._fallback(out, zone, rep, f"residual text pixels {rec.residual_ratio:.3f}")
 
@@ -214,6 +219,7 @@ class StaticImagePipeline:
             rep.render = {"fitted": info.fitted, "scale": round(info.scale, 3), "font_size": info.font_size,
                           "font": info.font_name, "condense": round(info.condense, 3)}
             rep.timings_ms["render"] = _ms(t)
+            PROFILER.add("render.text", rep.timings_ms["render"])
 
             t = time.perf_counter()
             rep.verification = self._verify(rendered, zone, region.text, verify)
@@ -258,7 +264,8 @@ class StaticImagePipeline:
             for g in groups:
                 w = win if len(groups) == 1 else g[0][1].zone.pad(max(8, g[0][1].zone.h // 2)).clip(W, H)
                 try:
-                    res = self.ocr.detect(np.ascontiguousarray(out[w.to_slices()]))
+                    with PROFILER.stage("verify.ocr"):
+                        res = self.ocr.detect(np.ascontiguousarray(out[w.to_slices()]))
                 except OcrUnavailableError:
                     for _, r in g:
                         r.verification = "unavailable"

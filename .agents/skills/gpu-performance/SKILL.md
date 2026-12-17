@@ -24,6 +24,8 @@ Compare before/after on the same fixtures; label targets versus measured results
 ## StreamGuard learnings (0.5.0)
 - OCR on GPU: `onnxruntime-directml` (MIT) + RapidOCR `EngineConfig.onnxruntime.use_dml`; check `ort.get_available_providers()` and fall back to CPU. Measured 3.3x on 1440p with identical boxes: always compare outputs, not only time.
 - Profile per stage (OCR, tracking, protect) with p50/p95/p99 before optimizing; on real video the keyframe (OCR + render + re-read) dominates, tracking is ~25 ms.
+- 0.6.0: use `streamguard.core.profiling.PROFILER` and `tools/profile_video.py` (timings only). Compare variants on the same video with the same audit; absolute times drift with machine load, compare shares.
+- An optimisation that reads fewer names is a regression even if faster (incremental OCR, OCR without the angle classifier were both rejected on measurements).
 
 ## Deliverable
 

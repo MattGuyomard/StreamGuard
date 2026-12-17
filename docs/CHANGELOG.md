@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 — 2026-12-17 — vers une architecture temps réel (mesurer d'abord)
+- Profileur par étape (`core/profiling.py`) et `tools/profile_video.py` (timings seulement, aucun texte écrit) : OCR ≈ 53 % du temps, rendu CPU par région ≈ 25-32 %, suivi ≈ 2 %, décodage/encodage ≈ 1-2 %.
+- Tampon d'anticipation (30 images par défaut) : un pseudo lu pour la première fois à l'image N est suivi en arrière (homographie du panneau, boîtes revérifiées) et caché sur les images précédentes du tampon (D043).
+- OCR incrémental (détection seule + reconnaissance des lignes changées) : prototype mesuré moins bon, désactivé par défaut (D044).
+- Alias limités à la largeur du texte d'origine (plus de débordement sur les boutons) ; cache des calques d'alias (D045).
+- Bugs corrigés : RapidOCR garde les derniers réglages d'appel (B014) ; outils de benchmark avec `onnxruntime-directml` (B015).
+- Options GPU comparées : [[GPU-OPTIONS]].
+- Vraie vidéo : couples pseudo×image lisibles 27 → 17, images touchées 11 → 8 ; débit 0,73 → 0,56 i/s ; mémoire 1,1 → 1,6 Go. 90 tests.
+
 ## 0.5.0 — 2026-12-17 — compréhension de l'interface, identité, GPU
 - Diagnostic Free Rewards : le mot « and » avait été appris comme pseudo par la pré-analyse et remplacé dans tout le panneau. Apprentissage filtré : mots d'interface, fragments et mots courts en majuscules refusés, mot ordinaire confirmé deux fois (D037).
 - OCR sur GPU via DirectML (`onnxruntime-directml`, MIT) : ×3,3 sur une image 1440p, mêmes boîtes (D038).

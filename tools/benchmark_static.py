@@ -34,6 +34,13 @@ from streamguard.style.fonts import FontLibrary  # noqa: E402
 from streamguard.testing.synthetic import BACKGROUNDS, generate_sample  # noqa: E402
 
 
+
+def _version(pkg: str) -> str | None:
+    try:
+        return metadata.version(pkg)
+    except metadata.PackageNotFoundError:
+        return None
+
 def pct(values, q):
     return float(np.percentile(values, q)) if values else float("nan")
 
@@ -111,7 +118,7 @@ def main() -> int:
     report = {
         "date": time.strftime("%Y-%m-%d %H:%M"),
         "machine": {"os": platform.platform(), "cpu": platform.processor(), "python": platform.python_version()},
-        "versions": {p: metadata.version(p) for p in ("rapidocr", "onnxruntime", "opencv-python-headless", "numpy", "pillow")},
+        "versions": {p: _version(p) for p in ("rapidocr", "onnxruntime-directml", "onnxruntime", "opencv-python-headless", "numpy", "pillow")},
         "samples": args.samples,
         "ocr_warmup_ms": round(warmup_ms, 1),
         "fonts_available": len(fonts.candidates),

@@ -75,5 +75,33 @@ RTX 3060 (DirectML pour l'OCR), Ryzen 5 5600X. K=4, score minimal 0,9. Audit OCR
 
 Constats : les fuites restantes sont surtout dans les 6 premières images (panneau qui entre en rotation rapide) et sur des lignes très petites ou floues. 60 i/s reste loin : la keyframe (OCR + rendu + relecture) domine.
 
+## 2026-12-17 — 0.6.0 : profil par étape et tampon d'anticipation
+Même vidéo, même audit (110 images), RTX 3060 DirectML, K=4. Profil : `tools/profile_video.py` (les étapes `ocr.*` sont incluses dans `kf.*` et `verify.ocr`). Les temps absolus varient selon la charge de la machine (OCR p50 de 173 à 282 ms par appel entre deux passages) : comparer les parts plutôt que les secondes.
+
+| Étape (profil sur 0.5 + profileur) | Part du temps | p50 | p95 |
+|---|---|---|---|
+| OCR total (détection 21 %, reconnaissance 21 %, orientation 8 %) | 52 % | 173 ms/appel | 732 ms |
+| dont lecture image entière des keyframes | 23 % | 645 ms | 868 ms |
+| dont relecture ×2 des petits textes | 13 % | 413 ms | 741 ms |
+| dont vérification après remplacement | 16 % | 159 ms | 263 ms |
+| Rendu par région à chaque image : fond 11 %, texte 10 %, masque 8 %, style 4 % | 32 % | 2-8 ms/région | 11-24 ms |
+| Suivi (gabarit + homographie) | 2 % | 4 ms/bloc | 264 ms |
+| Décodage + encodage | 2 % | 5 + 18 ms | 6 + 26 ms |
+| Détection de changement / coupe | 1 % | 18 ms | 20 ms |
+
+En 0.6.0, le suivi arrière du tampon ajoute 11,5 % (p50 0,7 s par keyframe qui découvre un nouveau pseudo).
+
+| Variante (même vidéo) | Couples lisibles | Images touchées | Mots d'interface conservés | Débit | Mémoire |
+|---|---|---|---|---|---|
+| 0.5.0 | 27 | 11 | 99,4 % | 0,73 i/s | 1,1 Go |
+| + tampon v1 (gabarit) | 27 | 11 | 99,3 % | 0,61 i/s | 1,6 Go |
+| + tampon v2 (homographie) | 18 | 9 | 99,2 % | 0,50 i/s | 1,6 Go |
+| OCR incrémental seul (sans tampon) | 83 | 37 | 68,7 % | 0,38 i/s | 1,1 Go |
+| **0.6.0** (tampon v2, alias bornés, cache) | **17** | **8** | 99,3 % | 0,56 i/s | 1,6 Go |
+
+Synthétique (`tools/benchmark_video.py --intervals 4`, 480×270, 96 images) : 0 fuite, 0 image perdue, 1,91 i/s, 95 protégées / 1 dégradée, mémoire 601 Mo. La latence affichée (+133 ms) ne compte pas le tampon d'anticipation (+30 images).
+
+Paliers temps réel (5/10/15/30/60 i/s) : aucun atteint, 0,56 i/s hors ligne en 1440p. Rien n'est revendiqué.
+
 ## Protocole (phases suivantes)
 Comparer jeu + OBS de référence avec jeu + OBS + moteur. Même scénario, résolution, encodeur et durée ; noter warm-up, versions, paramètres et unité. Mesurer séparément OCR, suivi, rendu et délai de bout en bout avec horodatage monotone. Répéter et consigner la dispersion. 60 FPS signifie une cadence de 16,67 ms par frame, pas nécessairement une latence totale de 16,67 ms si le pipeline est asynchrone.

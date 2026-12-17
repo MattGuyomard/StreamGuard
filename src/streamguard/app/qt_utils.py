@@ -37,7 +37,7 @@ class Task(QRunnable):
         try:
             res = self.fn(*self.args)
         except Exception as exc:  # noqa: BLE001
-            logging.getLogger(__name__).error("background task failed: %s", exc.__class__.__name__)
+            logging.getLogger(__name__).error("background task failed: %s", exc.__class__.__name__, exc_info=True)
             self.signals.failed.emit(exc.__class__.__name__, str(exc)[:200])
         else:
             self.signals.finished.emit(res)

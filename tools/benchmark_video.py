@@ -33,6 +33,13 @@ from streamguard.video.frames import ListSink, ListSource  # noqa: E402
 from streamguard.video.protector import FrameState, VideoPolicy, VideoProtector  # noqa: E402
 
 
+def _version(pkg: str) -> str | None:
+    try:
+        return metadata.version(pkg)
+    except metadata.PackageNotFoundError:
+        return None
+
+
 def leaks(ocr, frames, truth) -> list[int]:
     out = []
     for f, t in zip(frames, truth):
@@ -95,7 +102,7 @@ def main() -> int:
                  "appear": clip.appear, "disappear": clip.disappear, "names": len(clip.names)},
         "machine": {"platform": platform.platform(), "processor": platform.processor(),
                     "python": platform.python_version()},
-        "versions": {p: metadata.version(p) for p in ("rapidocr", "onnxruntime", "opencv-python-headless", "numpy")},
+        "versions": {p: _version(p) for p in ("rapidocr", "onnxruntime-directml", "onnxruntime", "opencv-python-headless", "numpy")},
         "runs": runs,
         "note": "Synthetic offline clip; per-frame OCR audit uses the same OCR as detection.",
     }
