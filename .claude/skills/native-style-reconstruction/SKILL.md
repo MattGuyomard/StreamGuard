@@ -15,6 +15,12 @@ Render replacement in the same coordinate system with antialiasing and appropria
 
 Fit aliases without disturbing adjacent UI.
 
+Share one style (font and size) across names of the same list or column: per-name font search on a few pixels of text gives inconsistent picks (measured: 8 fonts for 8 rows of one scoreboard). Vote once per column, reuse for every row (`VideoProtector._column_fonts`, D032).
+
+Render a replacement once and reuse it: cache the verified result (original pixels, protected pixels, changed mask) and composite it while the original pixels at the tracked position are unchanged (`video/sprites.py`, D030). Never cache an unverified replacement; any pixel mismatch (style, background, scale) means a full re-render.
+
+Prefer real licensed fonts rendered in the measured style over generative scene-text-editing models for game UI: sharper, deterministic (no flicker), real-time. See `docs/RESEARCH-SCENE-TEXT.md` for the licence review (SRNet GPL-3.0, FontDiffuser non-commercial, diffusion STE too slow).
+
 Compare original and replacement against synthetic ground truth and manually review real crops.
 
 Report approximation rather than claiming exact font identification.

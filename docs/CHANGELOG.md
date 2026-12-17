@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 — 2026-12-17 — fiabilité et rendu « natif »
+- Caméra rapide : OCR de chaque image en mouvement (D029) ; images répétées réutilisées.
+- Cache de sprites vérifiés : remplacement rendu une fois puis recollé tant que les pixels d'origine sont identiques, aucun scintillement (`video/sprites.py`, D030).
+- Effacement au niveau des traits sur fond texturé (D031) ; style (police, taille) partagé par colonne de pseudos (D032).
+- Vérification OCR groupée : keyframes ≈ 5x plus rapides (D033) ; relecture ×2 des petits textes lointains (D034) ; panneaux qui glissent gardés en bloc (D035).
+- Recherche Scene Text Editing / polices / inpainting avec licences : [[RESEARCH-SCENE-TEXT]] (D036).
+- Vraie vidéo : couples pseudo×image lisibles 176 → 41 (source 1 540, −97 %). 78 tests.
+
 ## 0.3.0 — 2026-12-17 — premier test sur une vraie vidéo
 - Détection par mise en page des classements (`classification/layout.py`), apprentissage des pseudos en mémoire, @noms, noms tronqués et variantes OCR.
 - Pré-analyse hors ligne (`VideoProtector.prescan`), report des pseudos non relus, interpolation entre keyframes, fenêtre de suivi élargie.

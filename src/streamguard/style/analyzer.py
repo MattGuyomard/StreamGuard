@@ -142,7 +142,7 @@ class StyleAnalyzer:
 
     # ------------------------------------------------------------------ analysis
     def analyze(self, image_bgr: np.ndarray, region: TextRegion,
-                font_hint: FontMatch | None = None) -> StyleAnalysis:
+                font_hint: FontMatch | None = None, keep_hint_size: bool = False) -> StyleAnalysis:
         """``font_hint`` (e.g. cached per video track) skips the font search; only the
         size is re-fitted to the measured ink height."""
         H, W = image_bgr.shape[:2]
@@ -280,7 +280,9 @@ class StyleAnalyzer:
             notes.append("textured background: glyph mask may include background detail")
 
         font = None
-        if font_hint is not None:
+        if font_hint is not None and keep_hint_size:
+            font = font_hint
+        elif font_hint is not None:
             size = size_for_ink_height(region.text or "H", font_hint.font.path, ink_h)
             font = FontMatch(font_hint.font, font_hint.score, size)
         elif self.matcher:

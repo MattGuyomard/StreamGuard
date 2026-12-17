@@ -14,6 +14,7 @@ import time
 import numpy as np
 
 from streamguard.core.errors import OcrUnavailableError
+from streamguard.core.geometry import Rect
 from streamguard.core.types import OcrResult, RegionLevel, RegionSource, TextRegion, new_region_id
 from streamguard.ocr.base import OcrBackend
 
@@ -68,6 +69,7 @@ class RapidOcrBackend(OcrBackend):
         for i, box in enumerate(boxes):
             score = float(scores[i]) if i < len(scores) else 0.0
             if score < self.min_confidence:
+                out.weak.append(Rect.from_points(_poly(box)))
                 continue
             line = TextRegion(new_region_id("l"), _poly(box), txts[i], score, RegionSource.OCR, RegionLevel.LINE)
             out.lines.append(line)

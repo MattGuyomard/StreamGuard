@@ -61,6 +61,7 @@ class RegionRequest:
     mode: ReplacementMode
     custom_text: str | None = None
     font_hint: FontMatch | None = None  # cached font (video tracks); skips the font search
+    keep_font_size: bool = False  # use the hint's size as is (shared column style)
 
 
 @dataclass(slots=True)
@@ -75,6 +76,7 @@ class RegionReport:
     render: dict = field(default_factory=dict)
     timings_ms: dict = field(default_factory=dict)
     font_match: FontMatch | None = None  # for caching by callers; not part of diagnostics
+    zone: Rect | None = None  # pixels this region may have changed (image coordinates)
 
 
 @dataclass(slots=True)
@@ -149,12 +151,17 @@ class StaticImagePipeline:
                 fr = r.rect.pad(max(2, r.rect.h // 3)).clip(W, H)
                 forbidden[fr.to_slices()] = True
             reports: list[RegionReport] = []
+            do_verify = self.config.protection.verify_with_ocr if verify is None else verify
             for req in requests:
                 if req.region.rect.clip(W, H).is_empty:
                     raise ValueError("a selected region lies outside the frame")
-                out, rep, zone = self._protect_region(image_bgr, out, req, forbidden, verify)
+                # Verification is batched below: one OCR pass per group of nearby zones.
+                out, rep, zone = self._protect_region(image_bgr, out, req, forbidden, False)
+                rep.zone = zone
                 allowed[zone.to_slices()] = True
                 reports.append(rep)
+            if do_verify:
+                out = self._verify_batch(out, requests, reports)
             degraded = any(r.status is RegionStatus.OPAQUE_FALLBACK for r in reports)
             state = OutputState.DEGRADED if degraded else OutputState.PROTECTED
             return ProtectionResult(out, state, reports, allowed, {"total": _ms(t0)})
@@ -174,7 +181,7 @@ class StaticImagePipeline:
         fallback_zone = region.rect.pad(max(2, region.rect.h // 6)).clip(W, H)
         try:
             t = time.perf_counter()
-            analysis = self.analyzer.analyze(original, region, req.font_hint)
+            analysis = self.analyzer.analyze(original, region, req.font_hint, req.keep_font_size)
             rep.style = analysis.style.summary()
             rep.font_match = analysis.style.font
             rep.timings_ms["style"] = _ms(t)
@@ -216,6 +223,48 @@ class StaticImagePipeline:
         rep.reason = reason
         log.warning("region %s: opaque fallback (%s)", rep.region_id, reason.split(" ")[0])
         return opaque_fill(image, zone, OPAQUE_BGR), rep, zone
+
+    def _verify_batch(self, image: np.ndarray, requests: list[RegionRequest],
+                      reports: list[RegionReport]) -> np.ndarray:
+        """Re-read the replaced zones and hide any whose original text is still readable.
+        Nearby zones are read together (one OCR call per cluster instead of one per region:
+        the OCR dominates the cost of a keyframe)."""
+        H, W = image.shape[:2]
+        todo = [(q, r) for q, r in zip(requests, reports)
+                if r.status is RegionStatus.REPLACED and r.zone is not None]
+        for q, r in zip(requests, reports):
+            if r.status is RegionStatus.REPLACED and not q.region.text:
+                r.verification = "skipped_no_text"
+        todo = [(q, r) for q, r in todo if q.region.text]
+        clusters: list[tuple[Rect, list]] = []
+        for q, r in todo:
+            win = r.zone.pad(max(8, r.zone.h // 2)).clip(W, H)
+            for i, (c, members) in enumerate(clusters):
+                if not c.intersection(win.pad(r.zone.h)).is_empty:
+                    clusters[i] = (c.union(win), members + [(q, r)])
+                    break
+            else:
+                clusters.append((win, [(q, r)]))
+        out = image
+        for win, members in clusters:
+            # Very large unions read worse (OCR downscaling): split them back.
+            groups = [members] if win.area <= 0.25 * W * H else [[m] for m in members]
+            for g in groups:
+                w = win if len(groups) == 1 else g[0][1].zone.pad(max(8, g[0][1].zone.h // 2)).clip(W, H)
+                try:
+                    res = self.ocr.detect(np.ascontiguousarray(out[w.to_slices()]))
+                except OcrUnavailableError:
+                    for _, r in g:
+                        r.verification = "unavailable"
+                    continue
+                texts = [x.text for x in res.words + res.lines]
+                for q, r in g:
+                    if any(text_matches(t, q.region.text) for t in texts):
+                        r.verification = "leak_detected"
+                        out, _, _ = self._fallback(out, r.zone, r, "original text still readable after replacement")
+                    else:
+                        r.verification = "passed"
+        return out
 
     def _verify(self, image: np.ndarray, zone: Rect, original_text: str | None,
                 verify: bool | None = None) -> str:

@@ -37,11 +37,25 @@ def mask_bbox(mask: np.ndarray) -> Rect:
     return Rect(int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1))
 
 
-def build_removal_mask(shape: tuple[int, ...], analysis: StyleAnalysis, pad_ratio: float = 0.15) -> np.ndarray:
+def build_removal_mask(shape: tuple[int, ...], analysis: StyleAnalysis, pad_ratio: float = 0.15,
+                       stroke_pad_ratio: float = 0.20) -> np.ndarray:
+    """Pixels to rebuild. On a textured background the mask follows the glyph strokes
+    (foreground incl. outline/shadow, dilated by ``stroke_pad_ratio`` of the ink height)
+    instead of the whole box: the background between letters is kept as is, which is what
+    the clean background was. Uniform and gradient fills are exact, so they keep the box
+    (safer, no visible difference). Low-confidence or empty segmentation keeps the box."""
     H, W = shape[:2]
     ink_h = max(analysis.style.ink_height_px, analysis.inner.h * 0.5)
     p = max(2, int(round(ink_h * pad_ratio)))
     mask = np.zeros((H, W), bool)
+    fg_px = int(np.count_nonzero(analysis.foreground_mask))
+    strokes = (analysis.style.background_kind is BackgroundKind.TEXTURED and fg_px >= 20
+               and analysis.style.confidence >= 0.3)
+    if strokes:
+        ps = max(2, int(round(ink_h * stroke_pad_ratio)))
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * ps + 1, 2 * ps + 1))
+        mask[analysis.crop.to_slices()] = cv2.dilate(analysis.foreground_mask, k) > 0
+        return mask
     box = analysis.inner.pad(p).clip(W, H)
     mask[box.to_slices()] = True
     if analysis.foreground_mask.any():

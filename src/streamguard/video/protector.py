@@ -31,9 +31,10 @@ from streamguard.classification.rules import Category, RuleBasedClassifier, clos
 from streamguard.core.geometry import Rect
 from streamguard.core.types import RegionLevel, RegionSource, TextRegion, new_region_id
 from streamguard.pipeline.static_pipeline import RegionRequest, StaticImagePipeline
-from streamguard.privacy.failsafe import OutputState, safe_slate
+from streamguard.privacy.failsafe import OutputState, RegionStatus, safe_slate
 from streamguard.style.fonts import FontMatch
 from streamguard.video.frames import Frame, VideoSink, VideoSource
+from streamguard.video.sprites import SpriteCache
 from streamguard.video.tracker import TemplateTracker, Track, to_gray
 
 log = logging.getLogger(__name__)
@@ -62,6 +63,8 @@ class VideoPolicy:
     zones_only: bool = False  # OCR only inside name_zones (faster; text elsewhere is NOT detected)
     scoreboards: bool = True  # layout signal: name column of scoreboards / leaderboards
     learn_names: bool = True  # names found by layout/zones are then recognised by text (memory only)
+    shared_column_style: bool = True  # one font per name column (consistent scoreboards)
+    refine_small_text: bool = True  # re-read clusters of small text (distant panels) at 2x
 
 
 def zone_rect(zone: tuple[float, float, float, float], width: int, height: int) -> Rect:
@@ -102,6 +105,8 @@ class VideoReport:
     processed_fps: float = 0.0
     peak_memory_mb: float | None = None
     cancelled: bool = False
+    duplicates: int = 0  # frames identical to the previous one (output reused, no processing)
+    motion_keyframes: int = 0  # keyframes forced by fast camera motion
     errors: list[str] = field(default_factory=list)
 
 
@@ -140,17 +145,23 @@ class _OcrFailed(Exception):
 class VideoProtector:
     def __init__(self, pipeline: StaticImagePipeline, policy: VideoPolicy | None = None,
                  keyframe_interval: int = 4, cut_threshold: float = 0.3,
-                 tracker: TemplateTracker | None = None):
+                 tracker: TemplateTracker | None = None, motion_threshold: float = 5.0,
+                 use_sprites: bool = True):
         if keyframe_interval < 1:
             raise ValueError("keyframe_interval must be >= 1")
         self.pipe = pipeline
         self.policy = policy or VideoPolicy()
         self.k = keyframe_interval
         self.cut_threshold = cut_threshold
+        # Mean absolute difference (0-255) between consecutive downscaled frames above which
+        # every frame is read (camera moving fast: tracking between keyframes is unreliable).
+        self.motion_threshold = motion_threshold
+        self.dup_tolerance = 6  # max per-pixel difference (0-255) for a repeated frame
         self.tracker = tracker or TemplateTracker()
         self.classifier = RuleBasedClassifier(self.policy.known_names)
         self.emergency = False  # True -> every output frame is a neutral slate
         self._fonts: dict[str, FontMatch] = {}
+        self.sprites: SpriteCache | None = SpriteCache() if use_sprites else None
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
@@ -159,6 +170,11 @@ class VideoProtector:
         hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
         hist = cv2.calcHist([hsv], [0, 1], None, [16, 8], [0, 180, 0, 256])
         return cv2.normalize(hist, None).flatten()
+
+    @staticmethod
+    def _small(image: np.ndarray) -> np.ndarray:
+        g = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+        return cv2.resize(g, (160, 90), interpolation=cv2.INTER_AREA).astype(np.float32)
 
     def _is_cut(self, prev: Frame | None, cur: Frame, prev_sig, cur_sig) -> bool:
         if prev is None:
@@ -182,9 +198,46 @@ class VideoProtector:
                               for w in res.words]
                 return words
             res = self.pipe.ocr.detect(np.ascontiguousarray(frame.image))
+            words = [(w.text, w.rect) for w in res.words]
+            if self.policy.refine_small_text:
+                words = self._refine_small(frame.image, words, res.weak)
+            return words
         except Exception as exc:  # noqa: BLE001 - unknown scope: caller blocks the chunk
             raise _OcrFailed(exc.__class__.__name__) from exc
-        return [(w.text, w.rect) for w in res.words]
+
+    def _refine_small(self, image: np.ndarray, words: list[tuple[str, Rect]], weak: list[Rect],
+                      small_h: int = 16, max_regions: int = 4, scale: float = 2.0) -> list[tuple[str, Rect]]:
+        """Distant in-world panels carry text a few pixels high that the full-frame pass reads
+        badly or not at all. Clusters of small (or unreadable) boxes are cropped, enlarged and
+        read again; their words replace the first reading inside each cluster."""
+        H, W = image.shape[:2]
+        boxes = [r for _, r in words if r.h < small_h] + [r for r in weak if r.h < small_h * 1.4]
+        if len(boxes) < 3:
+            return words
+        f = 4  # cluster on a 1/4 grid
+        grid = np.zeros((H // f + 1, W // f + 1), np.uint8)
+        for r in boxes:
+            grid[r.y // f : (r.y + r.h) // f + 1, r.x // f : (r.x + r.w) // f + 1] = 1
+        grid = cv2.dilate(grid, np.ones((7, 5), np.uint8))
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(grid, 8)
+        regions = []
+        for i in range(1, n):
+            x, y, w, h, _ = stats[i]
+            r = Rect(x * f, y * f, w * f, h * f).pad(8).clip(W, H)
+            count = sum(1 for b in boxes if r.x <= b.x + b.w / 2 < r.x + r.w and r.y <= b.y + b.h / 2 < r.y + r.h)
+            if count >= 3 and r.area <= 0.15 * W * H:
+                regions.append((count, r))
+        for _, r in sorted(regions, key=lambda e: -e[0])[:max_regions]:
+            crop = cv2.resize(np.ascontiguousarray(image[r.to_slices()]), None, fx=scale, fy=scale,
+                              interpolation=cv2.INTER_CUBIC)
+            res = self.pipe.ocr.detect(crop)
+            inside = lambda b: r.x <= b.x + b.w / 2 < r.x + r.w and r.y <= b.y + b.h / 2 < r.y + r.h  # noqa: E731
+            words = [(t, b) for t, b in words if not inside(b)]
+            for w in res.words:
+                b = w.rect
+                words.append((w.text, Rect(r.x + int(b.x / scale), r.y + int(b.y / scale),
+                                           max(1, int(round(b.w / scale))), max(1, int(round(b.h / scale))))))
+        return words
 
     def _detect(self, frame: Frame) -> list[Detection]:
         H, W = frame.image.shape[:2]
@@ -241,8 +294,11 @@ class VideoProtector:
             for m in merged:
                 inter = m.rect.intersection(d.rect).area
                 if inter and inter >= 0.3 * min(m.rect.area, d.rect.area) and (m.text == d.text or m.held or d.held):
-                    m.rect = m.rect.union(d.rect)
-                    m.held = m.held and d.held
+                    u = m.rect.union(d.rect)
+                    # A union much larger than its parts means the boxes disagree (tracking vs
+                    # reading): mask it rather than render an alias sized to the union.
+                    m.held = (m.held and d.held) or u.area > 1.6 * max(m.rect.area, d.rect.area)
+                    m.rect = u
                     m.text = m.text or d.text
                     break
             else:
@@ -343,43 +399,116 @@ class VideoProtector:
                 for i in range(first, 0, -1):
                     tr = self.tracker.step(tr, grays[i])
                     if tr.lost:
-                        # one conservative frame of margin, then the text is considered absent
-                        per[i].append(Detection(d.text, tr.rect.pad(max(4, tr.rect.h // 2)), held=True))
+                        # Lost going back in time: the text may have been sliding in (animated
+                        # panel) rather than absent. Keep a widened opaque block on every earlier
+                        # frame of the chunk (confidentiality first; a few blocked frames at most).
+                        hold = tr.rect.pad(max(4, tr.rect.h), max(4, tr.rect.h))
+                        for j in range(i, 0, -1):
+                            per[j].append(Detection(d.text, hold, held=True))
                         break
                     per[i].append(Detection(d.text, tr.rect))
         return [self._merge(p) for p in per]
 
+    @staticmethod
+    def _columns(dets: list[Detection], min_size: int = 3) -> list[list[Detection]]:
+        """Left-aligned columns of similar-height names (scoreboards, player lists)."""
+        cand = sorted((d for d in dets if d.text and not d.held), key=lambda d: d.rect.y)
+        groups: list[list[Detection]] = []
+        for d in cand:
+            for g in groups:
+                # nearest member vertically: lists drawn in perspective drift sideways per row
+                g0 = min(g, key=lambda m: abs(m.rect.y - d.rect.y)).rect
+                if (abs(d.rect.x - g0.x) <= 0.6 * g0.h and abs(d.rect.h - g0.h) <= 0.45 * g0.h
+                        and abs(d.rect.y - g0.y) <= 5 * g0.h):
+                    g.append(d)
+                    break
+            else:
+                groups.append([d])
+        return [g for g in groups if len(g) >= min_size]
+
+    def _column_fonts(self, image: np.ndarray, dets: list[Detection]) -> dict[str, FontMatch]:
+        """One font per column: names in the same list share their style in the game, so the
+        replacements must too (per-name font search gives inconsistent picks on a few pixels
+        of text). The font with the best summed score over the column wins."""
+        shared: dict[str, FontMatch] = {}
+        H, W = image.shape[:2]
+        for col in self._columns(dets):
+            votes: dict[str, list[FontMatch]] = {}
+            for d in col[:8]:
+                r = d.rect.clip(W, H)
+                if r.is_empty:
+                    continue
+                try:
+                    fm = self.pipe.analyzer.analyze(image, TextRegion(new_region_id("c"), r.as_polygon(), d.text, 1.0,
+                                                                      RegionSource.OCR, RegionLevel.WORD)).style.font
+                except Exception:  # noqa: BLE001 - style vote is best effort
+                    continue
+                if fm is not None:
+                    votes.setdefault(fm.font.path, []).append(fm)
+            if not votes:
+                continue
+            best = max(votes.values(), key=lambda v: sum(m.score for m in v))
+            size = int(np.median([m.size_px for m in best]))
+            fm = FontMatch(best[0].font, max(m.score for m in best), size)
+            for d in col:
+                shared[d.text] = fm
+        return shared
+
     def _render(self, frame: Frame, dets: list[Detection], keyframe: bool) -> tuple[np.ndarray, FrameState, dict]:
         H, W = frame.image.shape[:2]
         reqs: list[RegionRequest] = []
+        if keyframe and self.policy.shared_column_style:
+            pending = [d for d in dets if not (self.sprites is not None and d.text in self.sprites)]
+            col_fonts = self._column_fonts(frame.image, pending) if len(pending) >= 3 else {}
+            self._fonts.update(col_fonts)
+        else:
+            col_fonts = {}
         regions: list[TextRegion] = []
+        hits: list = []
         for d in dets:
             r = d.rect.clip(W, H)
             if r.is_empty:
                 continue
             region = TextRegion(new_region_id("v"), r.as_polygon(), d.text, 1.0, RegionSource.OCR, RegionLevel.WORD)
             regions.append(region)
+            if self.sprites is not None and d.text and not d.held:
+                m = self.sprites.match(d.text, r, frame.image, frame.frame_id)
+                if m is not None:
+                    hits.append(m)  # verified replacement, same original pixels: reuse it
+                    continue
             mode = ReplacementMode.MASK if d.held else self.policy.mode
             # Keyframes re-run the font search (style may have changed); other frames reuse it.
-            hint = None if keyframe or not d.text else self._fonts.get(d.text)
-            reqs.append(RegionRequest(region, mode, self.policy.custom_text, hint))
+            hint = col_fonts.get(d.text) or (None if keyframe or not d.text else self._fonts.get(d.text))
+            reqs.append(RegionRequest(region, mode, self.policy.custom_text, hint,
+                                      keep_font_size=d.text in col_fonts))
         for z in self.policy.fixed_zones:
             r = z.clip(W, H)
             if not r.is_empty:
                 reqs.append(RegionRequest(TextRegion.manual(r), ReplacementMode.MASK))
         t = time.perf_counter()
-        res = self.pipe.protect(np.array(frame.image), reqs, known_regions=regions, verify=keyframe)
+        if reqs:
+            res = self.pipe.protect(np.array(frame.image), reqs, known_regions=regions, verify=keyframe)
+            image, pstate = res.image, res.state
+        else:
+            res, image, pstate = None, np.array(frame.image), OutputState.PROTECTED
+        if res is not None and pstate is not OutputState.BLOCKED:
+            for req, rep in zip(reqs, res.reports):
+                if keyframe and req.region.text and rep.font_match is not None:
+                    self._fonts[req.region.text] = rep.font_match
+                if (self.sprites is not None and req.region.text and rep.zone is not None
+                        and rep.status is RegionStatus.REPLACED and rep.verification == "passed"):
+                    self.sprites.put(req.region.text, req.region.rect, rep.zone, frame.image, image, frame.frame_id)
+        if pstate is not OutputState.BLOCKED:
+            for z, sp in hits:
+                SpriteCache.paste(image, z, sp)
         ms = (time.perf_counter() - t) * 1000
-        for req, rep in zip(reqs, res.reports):
-            if keyframe and req.region.text and rep.font_match is not None:
-                self._fonts[req.region.text] = rep.font_match
-        if res.state is OutputState.BLOCKED:
+        if pstate is OutputState.BLOCKED:
             state = FrameState.BLOCKED
-        elif res.state is OutputState.DEGRADED or any(d.held for d in dets):
+        elif pstate is OutputState.DEGRADED or any(d.held for d in dets):
             state = FrameState.DEGRADED
         else:
             state = FrameState.PROTECTED
-        return res.image, state, {"protect": ms}
+        return image, state, {"protect": ms, "sprites": len(hits)}
 
     # ------------------------------------------------------------------ offline pre-scan
     def prescan(self, source: VideoSource, step: int | None = None,
@@ -419,7 +548,10 @@ class VideoProtector:
         start_dets: list[Detection] | None = None  # None = OCR failed for this chunk
         prev: Frame | None = None
         prev_sig = None
+        prev_small = None
         cut_ids: set[int] = set()
+        dup_ids: set[int] = set()
+        last_out: list = []  # [image, state] of the last emitted frame
 
         def ocr(frame: Frame) -> list[Detection] | None:
             t = time.perf_counter()
@@ -437,6 +569,7 @@ class VideoProtector:
                  keyframe: bool, ft: dict) -> None:
             out = Frame.make(frame.frame_id, frame.pts_ms, image)
             sink.write(out)
+            last_out[:] = [image, state]
             rep.frames_out += 1
             rep.frames.append(FrameStats(frame.frame_id, frame.pts_ms, keyframe, frame.frame_id in cut_ids,
                                          n_reg, n_held, state, ft))
@@ -469,6 +602,10 @@ class VideoProtector:
             track_ms = (time.perf_counter() - t) * 1000 / len(buf)
             for i, (f, dets) in enumerate(zip(buf, per)):
                 is_key = i == 0 or (end_inside and i == len(buf) - 1)
+                if f.frame_id in dup_ids and last_out and not is_key:
+                    # Identical to the previous input frame: identical protected output.
+                    emit(f, last_out[0], last_out[1], len(dets), sum(d.held for d in dets), False, {"duplicate": 1})
+                    continue
                 t0 = time.perf_counter()
                 img, state, ft = self._render(f, dets, is_key)
                 ft["tracking"] = track_ms
@@ -486,6 +623,16 @@ class VideoProtector:
                 rep.frames_in += 1
                 sig = self._signature(frame.image)
                 cut = self._is_cut(prev, frame, prev_sig, sig)
+                small = self._small(frame.image)
+                motion = float(np.mean(np.abs(small - prev_small))) if (
+                    prev_small is not None and prev_small.shape == small.shape) else 0.0
+                # Recorders repeat frames (variable rate): a frame within codec noise of the
+                # previous one, checked on every pixel, gets the previous protected output.
+                dup = (prev is not None and not cut and motion < 0.3 and prev.size == frame.size
+                       and int(cv2.absdiff(frame.image, prev.image).max()) <= self.dup_tolerance)
+                if dup:
+                    dup_ids.add(frame.frame_id)
+                    rep.duplicates += 1
                 if self.emergency:
                     slate(frame, False)
                 elif not buf:
@@ -494,6 +641,8 @@ class VideoProtector:
                 elif cut:
                     cut_ids.add(frame.frame_id)
                     self._fonts.clear()  # styles never carry across a cut
+                    if self.sprites is not None:
+                        self.sprites.clear()
                     rep.cuts.append(frame.frame_id)
                     last = buf[-1]
                     if len(buf) > 1:
@@ -502,7 +651,9 @@ class VideoProtector:
                         close_chunk(None, None, end_inside=False)
                     buf = [frame]
                     start_dets = ocr(frame)
-                elif frame.frame_id - buf[0].frame_id >= self.k:
+                elif not dup and (frame.frame_id - buf[0].frame_id >= self.k or motion > self.motion_threshold):
+                    if frame.frame_id - buf[0].frame_id < self.k:
+                        rep.motion_keyframes += 1
                     dets_b = ocr(frame)
                     close_chunk(frame, dets_b, end_inside=False)
                     buf = [frame]
@@ -510,7 +661,7 @@ class VideoProtector:
                 else:
                     buf.append(frame)
                 rep.max_buffered = max(rep.max_buffered, len(buf))
-                prev, prev_sig = frame, sig
+                prev, prev_sig, prev_small = frame, sig, small
             if buf and not rep.cancelled:
                 last = buf[-1]
                 if len(buf) > 1:

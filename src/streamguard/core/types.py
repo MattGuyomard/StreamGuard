@@ -69,3 +69,4 @@ class OcrResult:
     words: list[TextRegion] = field(default_factory=list)
     lines: list[TextRegion] = field(default_factory=list)
     elapsed_ms: float = 0.0
+    weak: list["Rect"] = field(default_factory=list)  # text boxes found but read below min confidence

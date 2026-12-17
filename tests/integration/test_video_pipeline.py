@@ -12,6 +12,10 @@ from streamguard.video.protector import FrameState, VideoPolicy, VideoProtector
 
 pytestmark = pytest.mark.ocr
 
+# The synthetic clips scroll their background; disable motion-forced keyframes so these tests
+# exercise tracking between keyframes (motion keyframes have their own test).
+NO_MOTION = 1e9
+
 
 @pytest.fixture(scope="module")
 def clip(font_library):
@@ -21,7 +25,7 @@ def clip(font_library):
 @pytest.fixture(scope="module")
 def run(clip, ocr_backend, font_library):
     pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
-    prot = VideoProtector(pipe, VideoPolicy(known_names=clip.names), keyframe_interval=4)
+    prot = VideoProtector(pipe, VideoPolicy(known_names=clip.names), keyframe_interval=4, motion_threshold=NO_MOTION)
     sink = ListSink()
     report = prot.process(ListSource(clip.frames, clip.fps), sink)
     return sink, report
@@ -103,7 +107,7 @@ class _FailingAfter:
 
 def test_ocr_failure_blocks_instead_of_leaking(clip, ocr_backend, font_library):
     pipe = StaticImagePipeline(AppConfig(), ocr=_FailingAfter(ocr_backend, 3), fonts=font_library)
-    prot = VideoProtector(pipe, VideoPolicy(known_names=clip.names), keyframe_interval=4)
+    prot = VideoProtector(pipe, VideoPolicy(known_names=clip.names), keyframe_interval=4, motion_threshold=NO_MOTION)
     sink = ListSink()
     report = prot.process(ListSource(clip.frames[:16], clip.fps), sink)
     assert len(sink.frames) == 16
@@ -119,7 +123,7 @@ def test_resolution_change_is_treated_as_cut(clip, ocr_backend, font_library):
 
     frames = clip.frames[:6] + [cv2.resize(f, (640, 360)) for f in clip.frames[6:10]]
     pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
-    prot = VideoProtector(pipe, VideoPolicy(known_names=clip.names), keyframe_interval=4)
+    prot = VideoProtector(pipe, VideoPolicy(known_names=clip.names), keyframe_interval=4, motion_threshold=NO_MOTION)
     sink = ListSink()
     report = prot.process(ListSource(frames, 30), sink)
     assert 6 in report.cuts
@@ -129,7 +133,7 @@ def test_resolution_change_is_treated_as_cut(clip, ocr_backend, font_library):
 
 def test_emergency_slate_replaces_everything(clip, ocr_backend, font_library):
     pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
-    prot = VideoProtector(pipe, VideoPolicy(known_names=clip.names), keyframe_interval=4)
+    prot = VideoProtector(pipe, VideoPolicy(known_names=clip.names), keyframe_interval=4, motion_threshold=NO_MOTION)
     prot.emergency = True
     sink = ListSink()
     report = prot.process(ListSource(clip.frames[:5], clip.fps), sink)
@@ -153,7 +157,7 @@ def test_name_zone_hides_undeclared_names_and_keeps_numbers(board, ocr_backend, 
     pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
     policy = VideoPolicy(name_zones=[board.name_zone], zones_only=zones_only)  # no declared name
     sink = ListSink()
-    report = VideoProtector(pipe, policy, keyframe_interval=4).process(ListSource(board.frames, board.fps), sink)
+    report = VideoProtector(pipe, policy, keyframe_interval=4, motion_threshold=NO_MOTION).process(ListSource(board.frames, board.fps), sink)
     assert report.frames_out == len(board.frames)
     for f in sink.frames[::3]:
         texts = _read_all(ocr_backend, f.image)
@@ -168,7 +172,7 @@ def test_text_rules_alone_miss_plain_names(board, ocr_backend, font_library):
     """Documents why the layout signal exists: plain names are invisible to text rules."""
     pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
     sink = ListSink()
-    VideoProtector(pipe, VideoPolicy(scoreboards=False), keyframe_interval=4).process(
+    VideoProtector(pipe, VideoPolicy(scoreboards=False), keyframe_interval=4, motion_threshold=NO_MOTION).process(
         ListSource(board.frames[:4], board.fps), sink)
     texts = _read_all(ocr_backend, sink.frames[0].image)
     assert any(text_matches(t, n) for n in board.names for t in texts)
@@ -177,7 +181,7 @@ def test_text_rules_alone_miss_plain_names(board, ocr_backend, font_library):
 def test_scoreboard_layout_hides_undeclared_names_without_any_zone(board, ocr_backend, font_library):
     pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
     sink = ListSink()
-    VideoProtector(pipe, VideoPolicy(), keyframe_interval=4).process(ListSource(board.frames, board.fps), sink)
+    VideoProtector(pipe, VideoPolicy(), keyframe_interval=4, motion_threshold=NO_MOTION).process(ListSource(board.frames, board.fps), sink)
     for f in sink.frames[::3]:
         texts = _read_all(ocr_backend, f.image)
         assert not any(text_matches(t, n) for n in board.names for t in texts), f.frame_id
@@ -206,7 +210,7 @@ def test_prescan_hides_a_name_before_the_scoreboard_reveals_it(board, ocr_backen
     pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
 
     def first_frame_leaks(prescan: bool) -> bool:
-        prot = VideoProtector(pipe, VideoPolicy(), keyframe_interval=4)
+        prot = VideoProtector(pipe, VideoPolicy(), keyframe_interval=4, motion_threshold=NO_MOTION)
         if prescan:
             assert prot.prescan(ListSource(frames, board.fps), step=2) >= len(board.names) - 1
         sink = ListSink()
@@ -215,3 +219,39 @@ def test_prescan_hides_a_name_before_the_scoreboard_reveals_it(board, ocr_backen
 
     assert first_frame_leaks(prescan=False)  # documents the problem
     assert not first_frame_leaks(prescan=True)
+
+
+def test_fast_motion_forces_keyframes_and_duplicates_are_reused(clip, ocr_backend, font_library):
+    pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
+    frames = []
+    for f in clip.frames[:12]:
+        frames += [f, f.copy()]  # every frame duplicated, as variable-rate recordings do
+    sink = ListSink()
+    rep = VideoProtector(pipe, VideoPolicy(known_names=clip.names), keyframe_interval=4,
+                         motion_threshold=1.0).process(ListSource(frames, clip.fps), sink)
+    assert rep.duplicates == 12
+    assert rep.motion_keyframes >= 8  # scrolling background > 1.0: every unique frame is read
+    for a, b in zip(sink.frames[::2], sink.frames[1::2]):
+        assert np.array_equal(a.image, b.image)
+    assert _leaks(ocr_backend, sink.frames[::2], clip.truth[:12]) == []
+
+
+def test_sprite_cache_reuses_verified_replacement_on_static_hud(board, ocr_backend, font_library):
+    """A static scoreboard (codec-like noise only): after the first verified keyframe, names
+    are composited from the sprite cache (same pixels every frame, no flicker), no leak."""
+    pipe = StaticImagePipeline(AppConfig(), ocr=ocr_backend, fonts=font_library)
+    rng = np.random.default_rng(3)
+    base = board.frames[0].image if hasattr(board.frames[0], "image") else board.frames[0]
+    still = [np.clip(base.astype(np.int16) + rng.integers(-1, 2, base.shape), 0, 255).astype(np.uint8)
+             for _ in range(9)]
+    sink = ListSink()
+    prot = VideoProtector(pipe, VideoPolicy(name_zones=[board.name_zone]), keyframe_interval=4,
+                          motion_threshold=NO_MOTION)
+    prot.dup_tolerance = 0  # exercise the sprite path, not the repeated-frame shortcut
+    rep = prot.process(ListSource(still, board.fps), sink)
+    assert rep.duplicates == 0
+    assert prot.sprites.hits >= 4 * 6  # 4 names x most frames after the first keyframe
+    for f in sink.frames:
+        texts = _read_all(ocr_backend, f.image)
+        for name in board.names:
+            assert not any(text_matches(t, name) for t in texts), (f.frame_id, name)

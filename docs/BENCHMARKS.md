@@ -33,5 +33,23 @@ Clip : 96 images 480×270 à 30 i/s, 3 pseudos fictifs, fond texturé défilant,
 Temps par étape (K=4, ms p50 / p95) : OCR 251 / 282 ; suivi 1,7 / 1,9 ; protection 33 / 788 (le p95 = keyframes avec relecture OCR) ; total par image 34 / 790.
 Lecture : le goulot est l'OCR + la relecture sur keyframes. 60 i/s n'est pas atteint (≈ 10-30x trop lent). Avec K=8, un texte de moins de 8 images peut échapper à la détection (L009). Zéro fuite sur ce clip ne garantit rien sur de vraies vidéos.
 
+## 2026-12-17 — 0.4.0 : vraie vidéo Roblox 1440p et prototypes de rendu
+CPU seul, cette machine. Détails et protocole : [[RESEARCH-SCENE-TEXT]].
+
+| Version | Couples pseudo×image lisibles (110 images auditées) | Images avec un pseudo lisible | Débit | Protection p50 / p95 |
+|---|---|---|---|---|
+| Source | 1 540 | 97 | — | — |
+| 0.3.0 | 176 | 57 | 0,45 i/s | 0,55 / 9,1 s |
+| 0.4.0 | **41** | **19** | 0,35 i/s (111 keyframes / 220) | 0,9 / 3,8 s |
+
+| Mesure ciblée | Avant | Après |
+|---|---|---|
+| Keyframe réelle, 8 pseudos (protection + relecture) | 7,6 s | 1,5 s (vérification groupée) |
+| Keyframe réelle, 26 pseudos | 19,8 s | 4,3 s |
+| Polices choisies pour un classement de 8 lignes | 8 | 1 (style par colonne) |
+| Erreur de fond vs fond propre, fixtures texturées (80 textes) | 17,4 (boîte) | 11,6 (traits 0,15 h) ; 13,2 sur 120 autres textes (traits 0,20 h, retenu) ; 0 fuite |
+| HUD statique, réutilisation de sprites (test synthétique) | — | 32/32, sortie identique d'une image à l'autre |
+| Vraie vidéo : sprites réutilisés | — | 1 491 réutilisations, 4 046 non réutilisables (décor 3D en mouvement) |
+
 ## Protocole (phases suivantes)
 Comparer jeu + OBS de référence avec jeu + OBS + moteur. Même scénario, résolution, encodeur et durée ; noter warm-up, versions, paramètres et unité. Mesurer séparément OCR, suivi, rendu et délai de bout en bout avec horodatage monotone. Répéter et consigner la dispersion. 60 FPS signifie une cadence de 16,67 ms par frame, pas nécessairement une latence totale de 16,67 ms si le pipeline est asynchrone.

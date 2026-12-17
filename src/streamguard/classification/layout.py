@@ -1,7 +1,7 @@
 """Layout signal: names in scoreboards / leaderboards.
 
 Game scoreboards share a structure that text rules alone cannot see: a column of words,
-one per row, each followed on its row by a number or a game quantity ("bile  7.64Sp",
+one per row, each followed on its row by a number or a game quantity ("fern  7.64Sp",
 "Moonfern  475  46.8No"). A word is reported as a probable name when
 
 * it contains a letter and is not itself a number, quantity or duration;

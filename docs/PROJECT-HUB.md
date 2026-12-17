@@ -10,6 +10,7 @@ tags: [streamguard, hub]
 - [[PROJECT-STATE]] — état et prochain travail
 - [[REQUIREMENTS]] — produit et critères d'acceptation
 - [[ARCHITECTURE]] — conception proposée
+- [[RESEARCH-SCENE-TEXT]] — recherche rendu natif, licences, prototypes
 - [[ROADMAP]] — phases et portes de validation
 - [[SKILLS-REGISTRY]] — sélection des Skills locales
 - [[DECISIONS]] — décisions et questions ouvertes

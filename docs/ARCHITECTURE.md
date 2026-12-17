@@ -1,7 +1,7 @@
 # Architecture
 
 > [!info] État au 2026-12-17
-> Implémenté : moteur **image statique** (phase 1) et Test Lab. Vidéo, capture, OBS : non implémentés. Le moteur n'importe jamais Qt ; l'interface n'appelle le moteur que par `StaticImagePipeline`.
+> Implémenté : moteur **image statique** (phase 1), Test Lab, **vidéo hors ligne** (phase 2, Video Lab) avec composition par sprites (0.4.0). Capture directe, OBS : non implémentés. Le moteur n'importe jamais Qt ; l'interface n'appelle le moteur que par `StaticImagePipeline`.
 
 ## Flux phase 1
 
@@ -74,3 +74,31 @@ VideoFileSource (OpenCV/FFmpeg, Frame immuable : id, pts monotone)
 - UI : `app/video_lab.py` (import, règles, protection vers un nouveau fichier, lecture image par image côte à côte, état par image, audit, rapport). La source n'est jamais écrasée.
 - Détection (0.3.0) : règles texte + **mise en page** (`classification/layout.py`, colonnes de classement) + zones de pseudos ; les pseudos trouvés par la structure sont **appris en mémoire** et reconnus ensuite par le texte. `prescan()` fait une première passe hors ligne. Entre keyframes : interpolation si le texte est lu aux deux, sinon suivi (fenêtre 4 h) ; un pseudo non relu mais suivi est reporté au plus 2 keyframes.
 - Le texte visible moins de K images entre deux keyframes peut ne jamais être détecté (L009). Pas de temps réel (≈ 2-6 i/s en 480×270, [[BENCHMARKS]]).
+
+## 0.4.0 : rendu une fois, composition à chaque image
+
+Inspiré des filtres de réalité augmentée (détecter rarement, suivre et composer à chaque image), sans modèle génératif ([[RESEARCH-SCENE-TEXT]], D030–D036).
+
+```mermaid
+flowchart TD
+  F[Image] --> M{Mouvement > 5 ou keyframe K ?}
+  M -->|oui| O[OCR plein cadre + relecture x2 des petits textes]
+  M -->|non| T[Suivi / interpolation]
+  O --> D[Détections : règles, mise en page, zones, noms appris]
+  T --> D
+  D --> S{Sprite vérifié et pixels d'origine identiques ?}
+  S -->|oui| C[Recoller le sprite : quelques ms, image identique]
+  S -->|non| P[Chemin complet : style partagé par colonne, masque des traits, fond, rendu]
+  P --> V{Keyframe ?}
+  V -->|oui| VB[Relecture OCR groupée]
+  VB -->|lisible| X[Bloc opaque]
+  VB -->|non lisible| N[Nouveau sprite en cache]
+  V -->|non| OUT[Sortie]
+  C & N & X --> OUT
+```
+
+- `video/sprites.py` : `SpriteCache` (LRU 256, âge 600 images, vidé à chaque coupe). Clé = texte lu ; validité = pixels d'origine. Aucun sprite n'est créé sans relecture OCR réussie.
+- `VideoProtector._column_fonts` : une police et une taille par colonne de pseudos.
+- `reconstruction/inpaint.build_removal_mask` : traits seulement sur fond texturé.
+- `StaticImagePipeline._verify_batch` : une relecture par groupe de zones.
+- Compositing CPU (numpy). Le passage GPU (textures, DirectML pour l'OCR) est prévu avec la capture directe (phase 3).

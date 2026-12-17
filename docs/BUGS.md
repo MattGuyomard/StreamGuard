@@ -15,11 +15,13 @@
 | L010 | Suivi par translation seule : pas d'échelle, rotation ni perspective ; piste perdue → bloc opaque | Esthétique | Ouvert |
 | L011 | Quand un texte disparaît, le bloc opaque reste jusqu'à la keyframe suivante (images « secours ») | Esthétique | Attendu |
 | L012 | Vidéo sans audio en sortie ; débit ≈ 2-6 i/s en 480×270 CPU, pas de temps réel | Fonctionnel / performance | Phase 3/6 |
-| L013 | Vraie vidéo : panneaux 3D lointains (texte < 12 px, perspective) partiellement lus par l'OCR, donc partiellement masqués | Confidentialité | Ouvert |
+| L013 | Vraie vidéo : panneaux 3D lointains (texte < 12 px, perspective) partiellement lus par l'OCR, donc partiellement masqués | Confidentialité | Réduit (D034 relecture ×2) |
 | L014 | Panneau d'interface qui glisse (animation d'ouverture) : blocs au mauvais endroit pendant 1-2 images | Confidentialité | Ouvert |
 | L015 | Signal de mise en page : pseudos en plusieurs mots ne gardent que le dernier mot ; panneaux de statistiques masqués à tort | Esthétique / confidentialité | Ouvert |
 | L016 | Pré-analyse = deux passes OCR ; impossible en direct | Performance | Attendu |
-| L017 | Alias de taille et graisse variables d'une ligne à l'autre (police estimée par mot) | Esthétique | Ouvert |
+| L017 | Alias de taille et graisse variables d'une ligne à l'autre (police estimée par mot) | Esthétique | Corrigé pour les colonnes (D032) |
+| L018 | Variantes OCR d'un même pseudo reçoivent des alias différents (« Joueur 156 » / « Joueur 230 ») ; alias qui se chevauchent sur les cartes du menu People | Esthétique | Ouvert |
+| L019 | OCR de chaque image pendant les mouvements rapides : 0,35 i/s sur CPU en 1440p | Performance | Ouvert (GPU, OCR plus léger) |
 
 ## Bugs corrigés pendant le développement
 | ID | Reproduction | Correctif | Test de régression |

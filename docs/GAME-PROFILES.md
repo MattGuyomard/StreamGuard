@@ -9,6 +9,7 @@
 - Réglages : K=4, seuil 0,9, détection par mise en page, pré-analyse, OCR natif (max 4096).
 - Résultat (audit OCR une image sur deux, 32 pseudos de référence lus en mémoire) : couples pseudo×image lisibles 1 540 dans la source → 176 après protection (−89 %) ; images avec au moins un pseudo lisible 97/110 → 57/110. Overlay : correct sauf l'animation d'ouverture du menu (image 164). Restes : panneaux 3D lointains (texte < 12 px), premières images avant 2 lectures, panneaux qui glissent.
 - Débit : 0,45 i/s (OCR plein cadre ≈ 1,5 s par keyframe, protection p50 0,55 s) + pré-analyse 44 s. Mémoire pic 1,2 Go.
+- **0.4.0** (mêmes réglages + mouvement, sprites, traits, colonnes, vérification groupée, petits textes) : couples lisibles **41** (−97 % vs source), images avec un pseudo lisible **19/110**. Restes : surtout les 30 premières images (rotation rapide de la caméra), quelques images du menu People. Débit 0,35 i/s (111 keyframes OCR sur 220 à cause des mouvements), protection p50 0,9 s, p95 3,8 s ; pré-analyse 74 s. Défauts visibles : dans le menu People, deux alias se chevauchent sur certaines cartes et les numéros d'alias montent haut (variantes OCR d'un même pseudo = alias différents) ; 152 images ont au moins un bloc opaque de secours.
 - Verdict : **non compatible**. Utilisable pour tester ; ne pas diffuser une sortie sans relecture.
 
 | Jeu candidat | Cas à tester | Statut |
