@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "streamguard"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local anti-streamhack protection: rewrites only the viewer-facing video, never the game."
 requires-python = ">=3.12,<3.15"
 dependencies = [

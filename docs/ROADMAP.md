@@ -4,7 +4,7 @@
 |---|---|---|---|
 | 0 | Environnement et règles | Skills trouvées, outils vérifiés, prompt approuvé | Fait (2026-12-17) |
 | 1 | Image statique | OCR réel, remplacement esthétique, export et tests | MVP livré ; validation sur captures réelles à faire |
-| 2 | Vidéo hors ligne | Suivi stable, tests de fuite et rapport | À faire |
+| 2 | Vidéo hors ligne | Suivi stable, tests de fuite et rapport | Livré sur clips synthétiques (0 fuite) ; validation sur vraies vidéos à faire |
 | 3 | Capture directe | Capture autorisée, latence mesurée, erreurs sûres | À faire |
 | 4 | OBS | Enregistrement local protégé, transitions testées | À faire |
 | 5 | Généralisation | Profils, calibration, jeux inconnus et limites documentées | À faire |

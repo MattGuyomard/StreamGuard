@@ -21,5 +21,10 @@
 | D016 | Rendu à l'intérieur de la zone nettoyée : condensation horizontale (≥ 0,8) puis réduction (≥ 0,6) | Adoptée | Ne pas toucher l'interface voisine ; `fitted=false` signalé dans le diagnostic |
 | D017 | Licence du produit non choisie (champ retiré de pyproject) | Ouverte | Décision utilisateur ; obligations LGPL de Qt à intégrer |
 | D018 | Branche `feat/phase1-static-engine`, identité Git fournie par l'utilisateur et réglée pour ce dépôt seulement, push autorisé vers MattGuyomard/StreamGuard | Adoptée (2026-12-17) | Accord explicite de l'utilisateur |
+| D019 | Vidéo : OCR sur keyframes toutes les K images (défaut 4) + suivi par template bidirectionnel dans un tampon borné de K images | Adoptée (2026-12-17) | OCR ≈ 250 ms/image : impossible sur chaque image ; le suivi arrière masque un texte apparu entre deux keyframes dès sa première image. Coût : latence de K images |
+| D020 | Coupe = distance de Bhattacharyya d'histogrammes HSV > 0,3 ou changement de résolution ; invalide pistes et cache de police | Adoptée | Simple, mesurable ; seuil à revoir sur vraies vidéos |
+| D021 | Relecture OCR des zones remplacées sur les keyframes seulement ; audit OCR complet disponible à part | Adoptée | La relecture à chaque image coûtait ≈ 0,5 s/image ; l'audit garde un contrôle image par image hors chemin critique |
+| D022 | Piste perdue → zone gardée en bloc opaque jusqu'à la keyframe suivante | Adoptée | Confidentialité avant esthétique (images « secours ») |
+| D023 | Sortie MP4 `mp4v` sans audio | Adoptée (provisoire) | Codec disponible dans OpenCV sans dépendance ; l'audio peut contenir des pseudos : hors périmètre, signalé dans l'UI |
 
 Pour toute nouvelle décision : date, contexte, options, choix, conséquences, preuves, statut. Les choix proposés peuvent évoluer après mesure.

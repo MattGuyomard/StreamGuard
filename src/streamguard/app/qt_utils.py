@@ -18,15 +18,20 @@ def bgr_to_pixmap(image: np.ndarray) -> QPixmap:
 class _Signals(QObject):
     finished = Signal(object)
     failed = Signal(str, str)  # exception class name, short message (no OCR text)
+    progress = Signal(int, int)
 
 
 class Task(QRunnable):
-    """Run ``fn`` off the GUI thread and report through Qt signals."""
+    """Run ``fn`` off the GUI thread and report through Qt signals.
 
-    def __init__(self, fn: Callable[..., Any], *args: Any):
+    With ``with_progress=True`` the function receives a ``progress(done, total)`` callable
+    as its last argument (emitted as a queued Qt signal)."""
+
+    def __init__(self, fn: Callable[..., Any], *args: Any, with_progress: bool = False):
         super().__init__()
-        self.fn, self.args = fn, args
         self.signals = _Signals()
+        self.fn = fn
+        self.args = args + ((lambda d, t: self.signals.progress.emit(int(d), int(t))),) if with_progress else args
 
     def run(self) -> None:  # pragma: no cover - exercised through the GUI
         try:

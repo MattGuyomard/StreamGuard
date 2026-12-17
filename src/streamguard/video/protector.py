@@ -1,0 +1,368 @@
+"""Offline video protection: OCR keyframes + bidirectional tracking over a bounded buffer.
+
+How a chunk [a, b) between two OCR keyframes is protected:
+* regions found at ``a`` are tracked forward; if a track is lost, the last position is
+  held as an opaque block until ``b`` (fail closed: the text may still be there);
+* regions found at ``b`` are tracked backward, so a name that appears between keyframes
+  is hidden from its first visible frame (this is why output is delayed by the buffer);
+* scene cuts and resolution changes end the chunk: no track crosses them;
+* if an OCR pass fails, every frame of the chunk becomes a neutral slate.
+
+Limits: a text that appears *and* disappears between two keyframes is not seen; scale
+changes are only resynchronised at keyframes. Keep the interval small.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import logging
+import time
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Callable
+
+import cv2
+import numpy as np
+
+from streamguard.anonymize.aliases import ReplacementMode
+from streamguard.classification.rules import Category, RuleBasedClassifier
+from streamguard.core.geometry import Rect
+from streamguard.core.types import RegionLevel, RegionSource, TextRegion, new_region_id
+from streamguard.pipeline.static_pipeline import RegionRequest, StaticImagePipeline
+from streamguard.privacy.failsafe import OutputState, safe_slate
+from streamguard.style.fonts import FontMatch
+from streamguard.video.frames import Frame, VideoSink, VideoSource
+from streamguard.video.tracker import TemplateTracker, Track, to_gray
+
+log = logging.getLogger(__name__)
+
+DEFAULT_CATEGORIES = frozenset({Category.PLAYER_NAME, Category.COORDINATES, Category.SERVER_INFO,
+                                Category.SESSION_CODE})
+
+
+class FrameState(str, Enum):
+    PROTECTED = "protected"
+    DEGRADED = "degraded"  # opaque fallback or held (lost) region in this frame
+    BLOCKED = "blocked"  # neutral slate
+
+
+@dataclass(slots=True)
+class VideoPolicy:
+    known_names: list[str] = field(default_factory=list)
+    min_score: float = 0.9  # 0.9 = declared names / strong rules only; 0.5 adds suggestions
+    categories: frozenset = DEFAULT_CATEGORIES
+    mode: ReplacementMode = ReplacementMode.NUMBERED
+    custom_text: str | None = None
+    fixed_zones: list[Rect] = field(default_factory=list)  # always masked (e.g. minimap)
+
+
+@dataclass(slots=True)
+class Detection:
+    text: str | None
+    rect: Rect
+    held: bool = False  # lost track kept as an opaque block
+
+
+@dataclass(slots=True)
+class FrameStats:
+    frame_id: int
+    pts_ms: float
+    keyframe: bool
+    cut: bool
+    regions: int
+    held: int
+    state: FrameState
+    timings_ms: dict = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class VideoReport:
+    frames_in: int = 0
+    frames_out: int = 0
+    keyframes: int = 0
+    cuts: list[int] = field(default_factory=list)
+    max_buffered: int = 0
+    frames: list[FrameStats] = field(default_factory=list)
+    timings_ms: dict = field(default_factory=dict)
+    wall_s: float = 0.0
+    processed_fps: float = 0.0
+    peak_memory_mb: float | None = None
+    cancelled: bool = False
+    errors: list[str] = field(default_factory=list)
+
+
+def _peak_working_set_mb() -> float | None:
+    """Peak RSS of this process (Windows), None elsewhere."""
+    try:
+        class PMC(ctypes.Structure):
+            _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+        pmc = PMC()
+        pmc.cb = ctypes.sizeof(PMC)
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.K32GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+        if k32.K32GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
+            return pmc.PeakWorkingSetSize / 1e6
+    except (AttributeError, OSError):
+        pass
+    return None
+
+
+def _stats(values: list[float]) -> dict:
+    if not values:
+        return {"p50": 0.0, "p95": 0.0, "max": 0.0, "n": 0}
+    return {"p50": round(float(np.percentile(values, 50)), 2), "p95": round(float(np.percentile(values, 95)), 2),
+            "max": round(float(max(values)), 2), "n": len(values)}
+
+
+class _OcrFailed(Exception):
+    pass
+
+
+class VideoProtector:
+    def __init__(self, pipeline: StaticImagePipeline, policy: VideoPolicy | None = None,
+                 keyframe_interval: int = 4, cut_threshold: float = 0.3,
+                 tracker: TemplateTracker | None = None):
+        if keyframe_interval < 1:
+            raise ValueError("keyframe_interval must be >= 1")
+        self.pipe = pipeline
+        self.policy = policy or VideoPolicy()
+        self.k = keyframe_interval
+        self.cut_threshold = cut_threshold
+        self.tracker = tracker or TemplateTracker()
+        self.classifier = RuleBasedClassifier(self.policy.known_names)
+        self.emergency = False  # True -> every output frame is a neutral slate
+        self._fonts: dict[str, FontMatch] = {}
+
+    # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _signature(image: np.ndarray) -> np.ndarray:
+        small = cv2.resize(image, (64, 36), interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        hist = cv2.calcHist([hsv], [0, 1], None, [16, 8], [0, 180, 0, 256])
+        return cv2.normalize(hist, None).flatten()
+
+    def _is_cut(self, prev: Frame | None, cur: Frame, prev_sig, cur_sig) -> bool:
+        if prev is None:
+            return False
+        if prev.size != cur.size:
+            return True
+        dist = cv2.compareHist(prev_sig, cur_sig, cv2.HISTCMP_BHATTACHARYYA)
+        return dist > self.cut_threshold
+
+    def _detect(self, frame: Frame) -> list[Detection]:
+        try:
+            res = self.pipe.ocr.detect(np.ascontiguousarray(frame.image))
+        except Exception as exc:  # noqa: BLE001 - unknown scope: caller blocks the chunk
+            raise _OcrFailed(exc.__class__.__name__) from exc
+        out = []
+        for w in res.words:
+            c = self.classifier.classify(w)
+            if c.category in self.policy.categories and c.score >= self.policy.min_score:
+                out.append(Detection(w.text, w.rect))
+        return out
+
+    @staticmethod
+    def _merge(dets: list[Detection]) -> list[Detection]:
+        merged: list[Detection] = []
+        for d in dets:
+            for m in merged:
+                inter = m.rect.intersection(d.rect).area
+                if inter and inter >= 0.3 * min(m.rect.area, d.rect.area) and (m.text == d.text or m.held or d.held):
+                    m.rect = m.rect.union(d.rect)
+                    m.held = m.held and d.held
+                    m.text = m.text or d.text
+                    break
+            else:
+                merged.append(Detection(d.text, d.rect, d.held))
+        return merged
+
+    # ------------------------------------------------------------------ chunk
+    def _track_chunk(self, frames: list[Frame], start: list[Detection],
+                     end_frame: Frame | None, end: list[Detection], end_inside: bool) -> list[list[Detection]]:
+        """Regions per frame of ``frames`` (frames[0] is the start keyframe)."""
+        n = len(frames)
+        per: list[list[Detection]] = [[] for _ in range(n)]
+        per[0].extend(start)
+        grays = [to_gray(f.image) for f in frames]
+        # forward
+        for d in start:
+            tr: Track = self.tracker.start(grays[0], d.rect)
+            for i in range(1, n):
+                tr = self.tracker.step(tr, grays[i])
+                if tr.lost:
+                    hold = tr.rect.pad(max(4, tr.rect.h // 2))
+                    for j in range(i, n):
+                        per[j].append(Detection(d.text, hold, held=True))
+                    break
+                per[i].append(Detection(d.text, tr.rect))
+        # backward
+        if end_frame is not None:
+            if end_inside:
+                per[n - 1].extend(end)
+                anchor_gray, first = grays[n - 1], n - 2
+            else:
+                anchor_gray, first = to_gray(end_frame.image), n - 1
+            for d in end:
+                tr = self.tracker.start(anchor_gray, d.rect)
+                for i in range(first, 0, -1):
+                    tr = self.tracker.step(tr, grays[i])
+                    if tr.lost:
+                        # one conservative frame of margin, then the text is considered absent
+                        per[i].append(Detection(d.text, tr.rect.pad(max(4, tr.rect.h // 2)), held=True))
+                        break
+                    per[i].append(Detection(d.text, tr.rect))
+        return [self._merge(p) for p in per]
+
+    def _render(self, frame: Frame, dets: list[Detection], keyframe: bool) -> tuple[np.ndarray, FrameState, dict]:
+        H, W = frame.image.shape[:2]
+        reqs: list[RegionRequest] = []
+        regions: list[TextRegion] = []
+        for d in dets:
+            r = d.rect.clip(W, H)
+            if r.is_empty:
+                continue
+            region = TextRegion(new_region_id("v"), r.as_polygon(), d.text, 1.0, RegionSource.OCR, RegionLevel.WORD)
+            regions.append(region)
+            mode = ReplacementMode.MASK if d.held else self.policy.mode
+            # Keyframes re-run the font search (style may have changed); other frames reuse it.
+            hint = None if keyframe or not d.text else self._fonts.get(d.text)
+            reqs.append(RegionRequest(region, mode, self.policy.custom_text, hint))
+        for z in self.policy.fixed_zones:
+            r = z.clip(W, H)
+            if not r.is_empty:
+                reqs.append(RegionRequest(TextRegion.manual(r), ReplacementMode.MASK))
+        t = time.perf_counter()
+        res = self.pipe.protect(np.array(frame.image), reqs, known_regions=regions, verify=keyframe)
+        ms = (time.perf_counter() - t) * 1000
+        for req, rep in zip(reqs, res.reports):
+            if keyframe and req.region.text and rep.font_match is not None:
+                self._fonts[req.region.text] = rep.font_match
+        if res.state is OutputState.BLOCKED:
+            state = FrameState.BLOCKED
+        elif res.state is OutputState.DEGRADED or any(d.held for d in dets):
+            state = FrameState.DEGRADED
+        else:
+            state = FrameState.PROTECTED
+        return res.image, state, {"protect": ms}
+
+    # ------------------------------------------------------------------ main loop
+    def process(self, source: VideoSource, sink: VideoSink,
+                progress: Callable[[int, int], None] | None = None,
+                cancel: Callable[[], bool] | None = None) -> VideoReport:
+        rep = VideoReport()
+        t_start = time.perf_counter()
+        tim: dict[str, list[float]] = {"ocr": [], "tracking": [], "protect": [], "frame_total": []}
+        total = source.info.frame_count
+        buf: list[Frame] = []
+        start_dets: list[Detection] | None = None  # None = OCR failed for this chunk
+        prev: Frame | None = None
+        prev_sig = None
+        cut_ids: set[int] = set()
+
+        def ocr(frame: Frame) -> list[Detection] | None:
+            t = time.perf_counter()
+            try:
+                return self._detect(frame)
+            except _OcrFailed as exc:
+                rep.errors.append(f"frame {frame.frame_id}: OCR failed ({exc}), chunk blocked")
+                log.error("OCR failed on frame %d: chunk blocked", frame.frame_id)
+                return None
+            finally:
+                tim["ocr"].append((time.perf_counter() - t) * 1000)
+                rep.keyframes += 1
+
+        def emit(frame: Frame, image: np.ndarray, state: FrameState, n_reg: int, n_held: int,
+                 keyframe: bool, ft: dict) -> None:
+            out = Frame.make(frame.frame_id, frame.pts_ms, image)
+            sink.write(out)
+            rep.frames_out += 1
+            rep.frames.append(FrameStats(frame.frame_id, frame.pts_ms, keyframe, frame.frame_id in cut_ids,
+                                         n_reg, n_held, state, ft))
+            if progress:
+                progress(frame.frame_id + 1, total)
+
+        def slate(frame: Frame, keyframe: bool) -> None:
+            emit(frame, safe_slate(frame.size), FrameState.BLOCKED, 0, 0, keyframe, {})
+
+        def close_chunk(end_frame: Frame | None, end_dets: list[Detection] | None, end_inside: bool) -> None:
+            nonlocal buf
+            if not buf:
+                return
+            if self.emergency or start_dets is None or (end_frame is not None and end_dets is None):
+                for i, f in enumerate(buf):
+                    slate(f, i == 0)
+                buf = []
+                return
+            t = time.perf_counter()
+            try:
+                per = self._track_chunk(buf, start_dets, end_frame, end_dets or [], end_inside)
+            except Exception as exc:  # noqa: BLE001
+                rep.errors.append(f"tracking failed ({exc.__class__.__name__}), chunk blocked")
+                for i, f in enumerate(buf):
+                    slate(f, i == 0)
+                buf = []
+                return
+            track_ms = (time.perf_counter() - t) * 1000 / len(buf)
+            for i, (f, dets) in enumerate(zip(buf, per)):
+                is_key = i == 0 or (end_inside and i == len(buf) - 1)
+                t0 = time.perf_counter()
+                img, state, ft = self._render(f, dets, is_key)
+                ft["tracking"] = track_ms
+                tim["tracking"].append(track_ms)
+                tim["protect"].append(ft["protect"])
+                tim["frame_total"].append((time.perf_counter() - t0) * 1000 + track_ms)
+                emit(f, img, state, len(dets), sum(d.held for d in dets), is_key, ft)
+            buf = []
+
+        try:
+            for frame in source.frames():
+                if cancel and cancel():
+                    rep.cancelled = True
+                    break
+                rep.frames_in += 1
+                sig = self._signature(frame.image)
+                cut = self._is_cut(prev, frame, prev_sig, sig)
+                if self.emergency:
+                    slate(frame, False)
+                elif not buf:
+                    buf = [frame]
+                    start_dets = ocr(frame)
+                elif cut:
+                    cut_ids.add(frame.frame_id)
+                    self._fonts.clear()  # styles never carry across a cut
+                    rep.cuts.append(frame.frame_id)
+                    last = buf[-1]
+                    if len(buf) > 1:
+                        close_chunk(last, ocr(last), end_inside=True)
+                    else:
+                        close_chunk(None, None, end_inside=False)
+                    buf = [frame]
+                    start_dets = ocr(frame)
+                elif frame.frame_id - buf[0].frame_id >= self.k:
+                    dets_b = ocr(frame)
+                    close_chunk(frame, dets_b, end_inside=False)
+                    buf = [frame]
+                    start_dets = dets_b
+                else:
+                    buf.append(frame)
+                rep.max_buffered = max(rep.max_buffered, len(buf))
+                prev, prev_sig = frame, sig
+            if buf and not rep.cancelled:
+                last = buf[-1]
+                if len(buf) > 1:
+                    close_chunk(last, ocr(last), end_inside=True)
+                else:
+                    close_chunk(None, None, end_inside=False)
+        finally:
+            source.close()
+            sink.close()
+        rep.wall_s = round(time.perf_counter() - t_start, 3)
+        rep.processed_fps = round(rep.frames_out / rep.wall_s, 2) if rep.wall_s > 0 else 0.0
+        rep.timings_ms = {k: _stats(v) for k, v in tim.items()}
+        rep.peak_memory_mb = _peak_working_set_mb()
+        return rep

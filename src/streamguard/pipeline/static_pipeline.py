@@ -26,7 +26,7 @@ from streamguard.privacy.failsafe import OPAQUE_BGR, OutputState, RegionStatus, 
 from streamguard.reconstruction.inpaint import Reconstructor, build_removal_mask, mask_bbox, opaque_fill
 from streamguard.render.text_renderer import TextRenderer
 from streamguard.style.analyzer import StyleAnalyzer
-from streamguard.style.fonts import FontLibrary
+from streamguard.style.fonts import FontLibrary, FontMatch
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +59,7 @@ class RegionRequest:
     region: TextRegion
     mode: ReplacementMode
     custom_text: str | None = None
+    font_hint: FontMatch | None = None  # cached font (video tracks); skips the font search
 
 
 @dataclass(slots=True)
@@ -72,6 +73,7 @@ class RegionReport:
     style: dict = field(default_factory=dict)
     render: dict = field(default_factory=dict)
     timings_ms: dict = field(default_factory=dict)
+    font_match: FontMatch | None = None  # for caching by callers; not part of diagnostics
 
 
 @dataclass(slots=True)
@@ -124,9 +126,10 @@ class StaticImagePipeline:
 
     # ------------------------------------------------------------------ protection
     def protect(self, image_bgr: np.ndarray, requests: list[RegionRequest],
-                known_regions: list[TextRegion] | None = None) -> ProtectionResult:
+                known_regions: list[TextRegion] | None = None, verify: bool | None = None) -> ProtectionResult:
         """Protect ``requests``. ``known_regions`` (all OCR detections) are never used as
-        texture sources during reconstruction, so no other text can be cloned around."""
+        texture sources during reconstruction, so no other text can be cloned around.
+        ``verify`` overrides ``config.protection.verify_with_ocr`` (video: keyframes only)."""
         t0 = time.perf_counter()
         try:
             if image_bgr is None or image_bgr.ndim != 3 or image_bgr.shape[2] != 3 or image_bgr.dtype != np.uint8:
@@ -145,7 +148,7 @@ class StaticImagePipeline:
             for req in requests:
                 if req.region.rect.clip(W, H).is_empty:
                     raise ValueError("a selected region lies outside the frame")
-                out, rep, zone = self._protect_region(image_bgr, out, req, forbidden)
+                out, rep, zone = self._protect_region(image_bgr, out, req, forbidden, verify)
                 allowed[zone.to_slices()] = True
                 reports.append(rep)
             degraded = any(r.status is RegionStatus.OPAQUE_FALLBACK for r in reports)
@@ -159,7 +162,7 @@ class StaticImagePipeline:
                                     {"total": _ms(t0)}, [f"{exc.__class__.__name__}: protection blocked"])
 
     def _protect_region(self, original: np.ndarray, out: np.ndarray, req: RegionRequest,
-                        forbidden: np.ndarray | None = None):
+                        forbidden: np.ndarray | None = None, verify: bool | None = None):
         H, W = original.shape[:2]
         region = req.region
         rep = RegionReport(region.id, RegionStatus.REPLACED, req.mode.value)
@@ -167,8 +170,9 @@ class StaticImagePipeline:
         fallback_zone = region.rect.pad(max(2, region.rect.h // 6)).clip(W, H)
         try:
             t = time.perf_counter()
-            analysis = self.analyzer.analyze(original, region)
+            analysis = self.analyzer.analyze(original, region, req.font_hint)
             rep.style = analysis.style.summary()
+            rep.font_match = analysis.style.font
             rep.timings_ms["style"] = _ms(t)
 
             t = time.perf_counter()
@@ -195,7 +199,7 @@ class StaticImagePipeline:
             rep.timings_ms["render"] = _ms(t)
 
             t = time.perf_counter()
-            rep.verification = self._verify(rendered, zone, region.text)
+            rep.verification = self._verify(rendered, zone, region.text, verify)
             rep.timings_ms["verification"] = _ms(t)
             if rep.verification == "leak_detected":
                 return self._fallback(rendered, zone, rep, "original text still readable after replacement")
@@ -209,8 +213,9 @@ class StaticImagePipeline:
         log.warning("region %s: opaque fallback (%s)", rep.region_id, reason.split(" ")[0])
         return opaque_fill(image, zone, OPAQUE_BGR), rep, zone
 
-    def _verify(self, image: np.ndarray, zone: Rect, original_text: str | None) -> str:
-        if not self.config.protection.verify_with_ocr:
+    def _verify(self, image: np.ndarray, zone: Rect, original_text: str | None,
+                verify: bool | None = None) -> str:
+        if not (self.config.protection.verify_with_ocr if verify is None else verify):
             return "disabled"
         if not original_text:
             return "skipped_no_text"

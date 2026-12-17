@@ -60,3 +60,50 @@ def test_test_lab_end_to_end(tmp_path, font_library):
     if shot:
         win.grab().save(shot)
     win.close()
+
+
+def test_video_lab_end_to_end(tmp_path, font_library):
+    """Video Lab: load mp4 -> protect to a new file -> step frames -> OCR leak audit."""
+    from PySide6.QtWidgets import QApplication
+
+    from streamguard.app import theme
+    from streamguard.app.main import MainWindow
+    from streamguard.testing.synthetic_video import generate_video
+    from streamguard.video.frames import ListSource, VideoFileSink
+
+    app = QApplication.instance() or QApplication([])
+    app.setStyleSheet(theme.QSS)
+    vid = generate_video(font_library, n_frames=16, cut=10, appear=3, disappear=13)
+    src = tmp_path / "clip.mp4"
+    h, w = vid.frames[0].shape[:2]
+    sink = VideoFileSink(src, vid.fps, (w, h))
+    for f in ListSource(vid.frames, vid.fps).frames():
+        sink.write(f)
+    sink.close()
+
+    win = MainWindow()
+    win.resize(1400, 860)
+    win.show()
+    win.pages.setCurrentIndex(1)
+    page = win.video_lab
+    page.load_path(str(src))
+    assert page._src_path == str(src)  # noqa: SLF001
+    page.names.setText(", ".join(vid.names))
+    out = tmp_path / "clip_protected.mp4"
+    page.run(str(out))
+    _wait(app, page, timeout=180)
+    rep = page._report  # noqa: SLF001
+    assert rep is not None and not rep.cancelled
+    assert rep.frames_out == rep.frames_in == 16
+    assert out.is_file() and out.stat().st_size > 0
+    page.slider.setValue(5)
+    app.processEvents()
+    assert "image 5" in page.frame_label.text()
+    page.audit()
+    _wait(app, page, timeout=180)
+    assert page._audit is not None and page._audit.frames_checked == 16  # noqa: SLF001
+    assert page._audit.leaked_frames == []  # noqa: SLF001
+    shot = os.environ.get("STREAMGUARD_SCREENSHOT_VIDEO")
+    if shot:
+        win.grab().save(shot)
+    win.close()

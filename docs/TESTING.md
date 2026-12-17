@@ -6,7 +6,7 @@
 .\run_tests.bat -m "not ocr"   # sans OCR (≈ 1 s)
 ```
 
-## Suite actuelle (2026-12-17 : 49 tests, 49 réussis)
+## Suite actuelle (2026-12-17 : 58 tests)
 | Fichier | Couvre |
 |---|---|
 | `tests/unit/test_style_analyzer.py` | couleur, fond uniforme/dégradé/texturé, contour, ombre, hauteur, police, zone vide |
@@ -15,11 +15,12 @@
 | `tests/unit/test_classifier.py` | pseudo déclaré, coordonnées, IP/serveur, codes, mots courants |
 | `tests/unit/test_failsafe_config.py` | écran neutre, config versionnée (aller-retour, version future refusée) |
 | `tests/integration/test_static_pipeline.py` | 8 fixtures (4 fonds) : détection, remplacement, **aucune fuite à la relecture OCR**, pixels hors zone intacts ; texte personnalisé lisible ; masque opaque ; injection d'un rendu qui fuit → opaque ; exception de rendu → opaque ; OCR indisponible + zone manuelle ; frame invalide → écran neutre ; zone hors image → bloqué ; aucune sélection signalée ; pas de clonage d'un autre pseudo ; OCR sans réseau |
-| `tests/integration/test_gui_smoke.py` | Test Lab réel (Qt offscreen) : import → OCR → sélection → protection → export |
+| `tests/integration/test_gui_smoke.py` | Test Lab (Qt offscreen) : import → OCR → sélection → protection → export ; Video Lab : import MP4 → protection vers fichier → navigation image → audit sans fuite |
+| `tests/integration/test_video_pipeline.py` | clip synthétique annoté : ordre et horodatages, tampon borné, **aucune fuite OCR sur chaque image**, texte apparu entre keyframes masqué dès sa 1re image, coupe sans masque périmé, états et métriques, OCR en échec → images bloquées, changement de résolution, mode d'urgence |
 
 ## Non couvert / non exécuté
 - Aucune capture de jeu réel : aucun jeu n'est vérifié (voir [[GAME-PROFILES]]).
-- Vidéo, mouvement, apparition soudaine, scintillement, perte de capture, file saturée, redémarrage moteur : phase 2-3.
+- Vidéo : uniquement des clips synthétiques ; scintillement non mesuré ; aucune vraie vidéo de jeu. Perte de capture, file saturée, redémarrage moteur : phase 3.
 - Polices pixel, texte en perspective, très petits textes (< 12 px), non-latins : non mesurés.
 
 

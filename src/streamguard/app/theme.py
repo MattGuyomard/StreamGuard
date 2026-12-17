@@ -39,10 +39,10 @@ QPushButton#primary:hover {{ background: #4FD6EE; }}
 QPushButton#primary:disabled {{ background: {ACCENT_DIM}; color: #0B2A31; }}
 QPushButton#segment {{ border-radius: 0; padding: 6px 12px; }}
 QPushButton#segment:checked {{ background: {ACCENT_DIM}; border-color: {ACCENT}; }}
-QListWidget, QTextBrowser, QLineEdit, QComboBox {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 6px; }}
+QListWidget, QTextBrowser, QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 6px; }}
 QListWidget::item {{ padding: 6px 4px; }}
 QListWidget::item:selected {{ background: {RAISED}; color: {TEXT}; }}
-QLineEdit, QComboBox {{ padding: 5px 8px; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ padding: 5px 8px; color: {TEXT}; }}
 QComboBox QAbstractItemView {{ background: {RAISED}; selection-background-color: {ACCENT_DIM}; }}
 QGraphicsView {{ background: #0A0C10; border: 1px solid {BORDER}; border-radius: 8px; }}
 QStatusBar {{ background: {SURFACE}; color: {MUTED}; border-top: 1px solid {BORDER}; }}

@@ -20,5 +20,18 @@ Autres : chargement OCR 1,08 s ; aucun secours opaque déclenché ; alias relus 
 
 Lecture : le temps de protection inclut une relecture OCR par zone (≈ 2 zones par image). La MAE « texture » est élevée par nature : le clonage recrée une texture plausible, pas les pixels exacts. Zéro fuite sur ce corpus fini ne garantit rien sur d'autres images.
 
+## 2026-12-17 — moteur vidéo hors ligne, clip synthétique
+`.\benchmark.bat` exécute aussi `tools\benchmark_video.py` (ou directement : `.venv\Scripts\python tools\benchmark_video.py`). Résultat : `benchmarks/results/video_20261217_011414.json`.
+Clip : 96 images 480×270 à 30 i/s, 3 pseudos fictifs, fond texturé défilant, une coupe (image 60), apparition et disparition entre keyframes. Machine : AMD64 Family 25 Model 33, Windows 11, Python 3.12.10, CPU uniquement.
+
+| K (OCR toutes les K images) | Débit | Passes OCR | Latence ajoutée (tampon) | Protégées / secours / bloquées | Images perdues | Fuites OCR (96 images) | Mémoire pic |
+|---|---|---|---|---|---|---|---|
+| 2 | 2,02 i/s | 50 | +67 ms | 94 / 2 / 0 | 0 | 0 | 454 Mo |
+| 4 | 3,61 i/s | 26 | +133 ms | 92 / 4 / 0 | 0 | 0 | 461 Mo |
+| 8 | 6,26 i/s | 15 | +267 ms | 92 / 4 / 0 | 0 | 0 | 464 Mo |
+
+Temps par étape (K=4, ms p50 / p95) : OCR 251 / 282 ; suivi 1,7 / 1,9 ; protection 33 / 788 (le p95 = keyframes avec relecture OCR) ; total par image 34 / 790.
+Lecture : le goulot est l'OCR + la relecture sur keyframes. 60 i/s n'est pas atteint (≈ 10-30x trop lent). Avec K=8, un texte de moins de 8 images peut échapper à la détection (L009). Zéro fuite sur ce clip ne garantit rien sur de vraies vidéos.
+
 ## Protocole (phases suivantes)
 Comparer jeu + OBS de référence avec jeu + OBS + moteur. Même scénario, résolution, encodeur et durée ; noter warm-up, versions, paramètres et unité. Mesurer séparément OCR, suivi, rendu et délai de bout en bout avec horodatage monotone. Répéter et consigner la dispersion. 60 FPS signifie une cadence de 16,67 ms par frame, pas nécessairement une latence totale de 16,67 ms si le pipeline est asynchrone.

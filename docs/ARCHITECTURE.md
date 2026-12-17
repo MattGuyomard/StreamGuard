@@ -57,7 +57,19 @@ Modules prévus non créés (phases suivantes) : capture, tracking, video pipeli
 ## Choix techniques
 Voir [[DECISIONS]] D008 à D016 et [[DEPENDENCIES]]. Mesures : [[BENCHMARKS]]. Tests : [[TESTING]].
 
-## Pour la phase 2 (vidéo)
-- Ajouter un identifiant de frame et un horodatage monotone à `OcrResult`.
-- OCR à fréquence réduite + suivi des zones entre deux OCR ; toute zone suivie doit être revalidée, une coupe ou un changement de résolution invalide le suivi.
-- Le coût actuel (OCR ≈ 0,3 s + relecture par zone, CPU) exclut le temps réel sans suivi, résolution d'inférence adaptative et éventuellement GPU : mesurer d'abord.
+## Phase 2 : vidéo hors ligne (`src/streamguard/video/`)
+```
+VideoFileSource (OpenCV/FFmpeg, Frame immuable : id, pts monotone)
+  → tampon borné de K images (chunk entre deux keyframes OCR)
+  → keyframe toutes les K images + à chaque coupe (Bhattacharyya HSV > 0,3 ou changement de taille)
+  → détections (pseudos déclarés / catégories, seuil) sur les keyframes a et b
+  → suivi TemplateTracker (TM_CCOEFF_NORMED) a→avant et b→arrière dans le chunk
+  → fusion : zone suivie, sinon zone gardée opaque jusqu'à la keyframe suivante (avant) / 1 image de marge (arrière)
+  → StaticImagePipeline.protect(known_regions, font_hint, verify=keyframe seulement)
+  → VideoFileSink (mp4v, sans audio) + FrameStats par image → VideoReport
+```
+- Échec OCR d'une keyframe → tout le chunk en écran neutre (`BLOCKED`). Exception de rendu → bloc opaque, sinon écran neutre. Mode d'urgence → écran neutre immédiat.
+- Cache de police par texte hors keyframes, vidé à chaque coupe (B006).
+- `video/audit.py` : relecture OCR de chaque image de la sortie (recherche de fuites, utilisée par le Video Lab et les tests).
+- UI : `app/video_lab.py` (import, règles, protection vers un nouveau fichier, lecture image par image côte à côte, état par image, audit, rapport). La source n'est jamais écrasée.
+- Le texte visible moins de K images entre deux keyframes peut ne jamais être détecté (L009). Pas de temps réel (≈ 2-6 i/s en 480×270, [[BENCHMARKS]]).

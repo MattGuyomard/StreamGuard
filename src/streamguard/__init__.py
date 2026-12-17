@@ -4,4 +4,4 @@ The engine (everything outside ``streamguard.app``) has no GUI dependency and ca
 tested on its own.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

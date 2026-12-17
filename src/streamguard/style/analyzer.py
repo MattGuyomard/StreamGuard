@@ -15,7 +15,7 @@ import numpy as np
 
 from streamguard.core.geometry import Rect
 from streamguard.core.types import TextRegion
-from streamguard.style.fonts import FontLibrary, FontMatch, FontMatcher
+from streamguard.style.fonts import FontLibrary, FontMatch, FontMatcher, size_for_ink_height
 
 RGB = tuple[int, int, int]
 
@@ -141,7 +141,10 @@ class StyleAnalyzer:
         return model, BackgroundKind.TEXTURED, plane_noise, median
 
     # ------------------------------------------------------------------ analysis
-    def analyze(self, image_bgr: np.ndarray, region: TextRegion) -> StyleAnalysis:
+    def analyze(self, image_bgr: np.ndarray, region: TextRegion,
+                font_hint: FontMatch | None = None) -> StyleAnalysis:
+        """``font_hint`` (e.g. cached per video track) skips the font search; only the
+        size is re-fitted to the measured ink height."""
         H, W = image_bgr.shape[:2]
         inner = region.rect.clip(W, H)
         if inner.is_empty:
@@ -277,7 +280,10 @@ class StyleAnalyzer:
             notes.append("textured background: glyph mask may include background detail")
 
         font = None
-        if self.matcher:
+        if font_hint is not None:
+            size = size_for_ink_height(region.text or "H", font_hint.font.path, ink_h)
+            font = FontMatch(font_hint.font, font_hint.score, size)
+        elif self.matcher:
             font = self.matcher.match(region.text, ink_mask, ink_h)
             if font is not None and region.text:
                 conf *= 0.6 + 0.4 * font.score
