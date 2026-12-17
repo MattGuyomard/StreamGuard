@@ -1,0 +1,63 @@
+# Architecture
+
+> [!info] État au 2026-12-17
+> Implémenté : moteur **image statique** (phase 1) et Test Lab. Vidéo, capture, OBS : non implémentés. Le moteur n'importe jamais Qt ; l'interface n'appelle le moteur que par `StaticImagePipeline`.
+
+## Flux phase 1
+
+```mermaid
+flowchart TD
+  A[Image importée] --> B[OCR local RapidOCR / PP-OCRv6 ONNX]
+  B --> C[Mots + lignes + suggestions de catégorie]
+  C --> D[Sélection utilisateur ou zone tracée]
+  D --> E[Analyse du style]
+  E --> F[Masque de suppression conservateur]
+  F --> G{Fond}
+  G -->|uniforme| G1[remplissage couleur]
+  G -->|dégradé| G2[modèle plan]
+  G -->|texturé| G3[clonage de patch voisin / Telea + grain]
+  G1 & G2 & G3 --> H{Résidu de texte ?}
+  H -->|oui| X[Bloc opaque]
+  H -->|non| I[Rendu du remplacement]
+  I --> J{Relecture OCR : original lisible ?}
+  J -->|oui| X
+  J -->|non| K[Zone protégée]
+  E & F & I -->|exception| X
+  D -->|zone hors image / frame invalide| S[Écran neutre : toute la sortie]
+```
+
+Aucun chemin ne renvoie l'image brute comme résultat protégé ; seule l'absence volontaire de sélection donne l'état `no_selection`, affiché comme tel.
+
+## Modules (`src/streamguard/`)
+| Module | Rôle | Fichiers |
+|---|---|---|
+| core | géométrie, types (`TextRegion`, `OcrResult`), erreurs explicites | `core/*.py` |
+| ocr | interface `OcrBackend` remplaçable ; backend RapidOCR (mots via CTC) | `ocr/base.py`, `ocr/rapidocr_backend.py` |
+| classification | règles explicables (pseudos déclarés, coordonnées, IP, serveurs, codes) ; suggestions seulement | `classification/rules.py` |
+| style | modèle de fond robuste, masque de glyphes, couleurs, contour, ombre, hauteur d'encre, graisse, angle ; police proche | `style/analyzer.py`, `style/fonts.py` |
+| reconstruction | masque conservateur, uniforme / plan / clonage de patch / Telea+grain, contrôle de résidu | `reconstruction/inpaint.py` |
+| render | rendu Pillow FreeType (couleur, contour, ombre, rotation), ajustement à la zone | `render/text_renderer.py` |
+| anonymize | alias de session (HMAC + clé aléatoire, aucun pseudo stocké en clair) | `anonymize/aliases.py` |
+| privacy | états `RegionStatus` / `OutputState`, écran neutre | `privacy/failsafe.py` |
+| pipeline | orchestration statique, mesures par étape, vérification anti-fuite | `pipeline/static_pipeline.py` |
+| io | import/export Unicode-safe | `io/images.py` |
+| config | JSON versionné (`schema_version`), refus des versions futures | `config.py` |
+| testing | fixtures synthétiques déterministes avec vérité terrain | `testing/synthetic.py` |
+| app | PySide6 : fenêtre, Test Lab, vues, thème, tâches hors thread GUI | `app/*.py` |
+
+Modules prévus non créés (phases suivantes) : capture, tracking, video pipeline, output/OBS, profiles. Ils se brancheront sur `OcrBackend`, `StyleAnalyzer`, `Reconstructor`, `TextRenderer` et l'état fail-closed existants.
+
+## Invariants testés
+- Pixels hors zones déclarées (`ProtectionResult.modified_mask`) strictement identiques.
+- Un remplacement qui laisse l'original lisible (relecture OCR) passe en bloc opaque.
+- Exception dans une zone connue → bloc opaque de la zone ; frame invalide ou zone introuvable → écran neutre.
+- La reconstruction ne clone jamais une zone contenant un autre texte détecté (évite de dupliquer un autre pseudo).
+- L'OCR fonctionne avec toutes les connexions réseau refusées.
+
+## Choix techniques
+Voir [[DECISIONS]] D008 à D016 et [[DEPENDENCIES]]. Mesures : [[BENCHMARKS]]. Tests : [[TESTING]].
+
+## Pour la phase 2 (vidéo)
+- Ajouter un identifiant de frame et un horodatage monotone à `OcrResult`.
+- OCR à fréquence réduite + suivi des zones entre deux OCR ; toute zone suivie doit être revalidée, une coupe ou un changement de résolution invalide le suivi.
+- Le coût actuel (OCR ≈ 0,3 s + relecture par zone, CPU) exclut le temps réel sans suivi, résolution d'inférence adaptative et éventuellement GPU : mesurer d'abord.

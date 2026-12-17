@@ -1,0 +1,25 @@
+# Journal des décisions
+
+| ID | Décision | Statut | Motif |
+|---|---|---|---|
+| D001 | Traitement local sans API payante | Adoptée | Coût et confidentialité |
+| D002 | Modifier seulement le flux diffusé | Adoptée | Préserver le jeu et éviter les modifications intrusives |
+| D003 | Claude Code + Codex, Skills locales sans plugin | Adoptée | Préférence utilisateur |
+| D004 | Obsidian dans docs/ | Adoptée | Mémoire partagée en Markdown |
+| D005 | Python/PySide6, OCR local | Adoptée (2026-12-17) | Implémenté et testé en phase 1, voir D008-D010 |
+| D006 | Masquage opaque de secours | Adoptée | Confidentialité prioritaire |
+| D007 | OBS par sortie dédiée avant plugin natif | Proposée | Prototype simple, transport à mesurer |
+
+| D008 | Python 3.12.10 (installé par l'utilisateur via `py install 3.12`), venv `.venv` | Adoptée | Seul Python présent : 3.15, sans roue onnxruntime. 3.12-3.14 acceptés par `setup.bat` |
+| D009 | OCR : RapidOCR 3.10 + modèles PP-OCRv6 small ONNX embarqués, ONNX Runtime CPU | Adoptée | Comparaison sur critères (seul RapidOCR a été mesuré) : PaddleOCR (paddlepaddle lourd, roues Windows/Python limitées), EasyOCR (PyTorch ~2 Go), Tesseract (installation système, faible sur fonds de jeu). Apache-2.0, hors ligne, boîtes par mot via CTC. GPU (CUDA/DirectML) reporté : mesurer d'abord |
+| D010 | Interface PySide6-Essentials (sans WebEngine/Addons) | Adoptée | Natif, LGPL, ~4x plus léger que PySide6 complet |
+| D011 | Style estimé depuis les pixels : fond robuste (plan), k-means 2 classes, contour vs ombre par recouvrement décalé, police par similarité de masque sur le texte OCR connu | Adoptée | Explicable, rapide, testable sur vérité terrain ; aucune identification exacte revendiquée |
+| D012 | Reconstruction : uniforme → couleur ; dégradé → plan ; texturé → clonage de patch voisin (jamais depuis un autre texte), sinon Telea + grain | Adoptée | Telea seul laisse des traînées visibles ; modèles génératifs non justifiés pour la phase 1 |
+| D013 | Relecture OCR de chaque zone remplacée ; original lisible → bloc opaque | Adoptée | Filet de sécurité mesurable ; coût ≈ 100-250 ms par zone en CPU, à optimiser en phase 2 |
+| D014 | Alias : HMAC(clé de session aléatoire, pseudo normalisé) → numéro ; alias générés aléatoires | Adoptée | Cohérence de session sans stocker ni dériver les pseudos |
+| D015 | Masque de suppression = boîte OCR élargie ∪ glyphes dilatés | Adoptée | Confidentialité avant esthétique : tout le cadre est reconstruit, pas seulement les traits |
+| D016 | Rendu à l'intérieur de la zone nettoyée : condensation horizontale (≥ 0,8) puis réduction (≥ 0,6) | Adoptée | Ne pas toucher l'interface voisine ; `fitted=false` signalé dans le diagnostic |
+| D017 | Licence du produit non choisie (champ retiré de pyproject) | Ouverte | Décision utilisateur ; obligations LGPL de Qt à intégrer |
+| D018 | Branche `feat/phase1-static-engine`, identité Git fournie par l'utilisateur et réglée pour ce dépôt seulement, push autorisé vers MattGuyomard/StreamGuard | Adoptée (2026-12-17) | Accord explicite de l'utilisateur |
+
+Pour toute nouvelle décision : date, contexte, options, choix, conséquences, preuves, statut. Les choix proposés peuvent évoluer après mesure.
