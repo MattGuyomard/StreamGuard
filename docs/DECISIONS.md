@@ -56,4 +56,15 @@
 | D051 | Moteur en direct : 3 boucles découplées (capture, analyse, sortie), files bornées, délai de sortie, écran neutre si aucune analyse ne couvre l'image ou si l'image a trop bougé depuis l'analyse, arrêt immédiat | Prototype | Rejeu réel de la vidéo : sans garde-fou de mouvement 38 images sur 110 avec un pseudo lisible ; avec garde-fou 5 sur 97, mais 56 % d'images neutres. Analyse à 0,6-0,7/s : non viable en l'état. Prochaine étape : analyse ≥ 5/s et suivi entre deux analyses |
 | D052 | Distribution : PyInstaller *onedir* + Inno Setup, installation par utilisateur sans droits administrateur, DirectML embarqué, CUDA en pack optionnel conditionnel | Proposée | [[PACKAGING]] |
 
+## 2026-12-17 — 0.8.0
+
+| ID | Choix | Statut | Motif et conséquence |
+|---|---|---|---|
+| D053 | Décision atomique et échéances bilatérales, abandon sur arrêt | Adopté | [[AUDIT-0.7.0]], tests de panne, surcharge et arrêt |
+| D054 | Masquer les changements locaux entre analyses | Expérimental | Évite un passage fugitif sur fond stable. Coût visuel excessif sur scène mobile |
+| D055 | Vérifier les trois fournisseurs ONNX et conserver l’orientation | Adopté | La présence du fournisseur ou le seul test du détecteur ne suffit pas |
+| D056 | Reconnaissance seule des lignes calibrées, plaques opaques vérifiées | Expérimental | [[VALIDATION-0.8.0]]. L’agrandissement adaptatif reste au banc |
+| D057 | Reconstruction en fenêtres et traitement des masques en coordonnées locales | Adopté | Gains par région, aire de recherche de texture réduite |
+| D058 | Surveiller les budgets et conserver Python | Adopté | Priorité au rappel et à la cadence d’analyse, D3D11 différé |
+
 Pour toute nouvelle décision : date, contexte, options, choix, conséquences, preuves, statut. Les choix proposés peuvent évoluer après mesure.

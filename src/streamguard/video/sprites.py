@@ -50,6 +50,7 @@ class SpriteCache:
         self.p99_tol = p99_tol  # 99th percentile difference allowed
         self.size_tol = size_tol  # px, detection size change allowed (else scale changed)
         self._items: OrderedDict[str, Sprite] = OrderedDict()
+        self.max_bytes = 128 << 20
         self.hits = 0
         self.misses = 0
 
@@ -78,9 +79,11 @@ class SpriteCache:
             return False
         self._items[key] = Sprite(anchor, z, src, out, changed, frame_id)
         self._items.move_to_end(key)
-        while len(self._items) > self.capacity:
+        while (len(self._items) > self.capacity or
+               sum(s.source.nbytes + s.patch.nbytes + s.changed.nbytes
+                   for s in self._items.values()) > self.max_bytes):
             self._items.popitem(last=False)
-        return True
+        return key in self._items
 
     def match(self, key: str, rect: Rect, image: np.ndarray, frame_id: int) -> tuple[Rect, Sprite] | None:
         """Sprite placement for a detection ``rect`` on ``image`` if the original pixels there
@@ -105,13 +108,14 @@ class SpriteCache:
         dy0 = int(round(rect.y + rect.h / 2 - (sp.anchor.y + sp.anchor.h / 2)))
         # The detection rect is approximate (tracking/OCR jitter of a pixel or two): try the
         # small neighbourhood and keep the placement whose original pixels match best.
+        source16 = sp.source.astype(np.int16)
         for ddy in (0, -1, 1, -2, 2):
             for ddx in (0, -1, 1, -2, 2):
                 z = Rect(sp.zone.x + dx0 + ddx, sp.zone.y + dy0 + ddy, sp.zone.w, sp.zone.h)
                 if z.x < 0 or z.y < 0 or z.x2 > W or z.y2 > H:
                     continue
                 cur = image[z.to_slices()]
-                d = np.abs(cur.astype(np.int16) - sp.source.astype(np.int16)).max(axis=2)
+                d = np.abs(cur.astype(np.int16) - source16).max(axis=2)
                 mean = float(d.mean())
                 if best is None or mean < best[0]:
                     best = (mean, z, d)

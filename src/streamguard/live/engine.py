@@ -1,24 +1,8 @@
-"""Live protection prototype: three decoupled loops, bounded queues, immediate stop.
-
-    capture thread ──► bounded delay queue ──► output (fixed cadence, after ``delay_s``)
-          │                                       ▲
-          └──► latest frame ──► analysis thread ──┘ detections stamped with the capture time
-
-- Capture never waits for analysis: the analysis thread always takes the newest frame.
-- A frame leaves the queue once it is ``delay_s`` old. Its regions are the union of the
-  detections of the last analysed frame before it and the first one after it (look-ahead:
-  a name read at time t also hides the frames captured just before t), padded for motion.
-- Fail closed: if no analysis covers a frame (none before it within ``max_gap_s``, or the
-  analysis after it has not arrived when the frame must leave), the frame is replaced by the
-  neutral slate, never by the raw image. Errors in any loop stop the engine and blank the
-  output. ``stop()`` (or the stop event) ends all loops immediately.
-- Regions are masked opaquely in this prototype (alias rendering at live rate is the next
-  step). Nothing is written to disk unless the sink does so; no text is logged.
-"""
-
+"""Bounded capture, latest-only analysis and deadline-based protected output."""
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections import deque
@@ -28,8 +12,11 @@ from typing import Callable, Protocol
 import cv2
 import numpy as np
 
+from streamguard.live.coverage import Analysis, State, decide, compose
 from streamguard.core.geometry import Rect
-from streamguard.privacy.failsafe import OPAQUE_BGR, safe_slate
+from streamguard.privacy.failsafe import safe_slate
+from streamguard.system.hardware import process_vram_bytes
+from streamguard.video.protector import _peak_working_set_mb
 from streamguard.video.frames import Frame
 
 log = logging.getLogger(__name__)
@@ -54,11 +41,15 @@ class LiveStats:
     slate_frames: int = 0
     motion_blanked: int = 0  # part of slate_frames: blanked by the motion guard
     masked_regions: int = 0
-    analysis_ms: list[float] = field(default_factory=list)
-    analysis_age_ms: list[float] = field(default_factory=list)  # capture -> result available
-    output_delay_ms: list[float] = field(default_factory=list)  # capture -> written
+    analysis_ms: deque[float] = field(default_factory=lambda: deque(maxlen=4096))
+    analysis_age_ms: deque[float] = field(default_factory=lambda: deque(maxlen=4096))  # capture -> result available
+    output_delay_ms: deque[float] = field(default_factory=lambda: deque(maxlen=4096))  # capture -> written
     errors: list[str] = field(default_factory=list)
     wall_s: float = 0.0
+    replaced: int = 0
+    peak_queue_bytes: int = 0
+    expired: int = 0
+    peak_vram_bytes: int | None = None
 
     def summary(self) -> dict:
         def pct(v, q):
@@ -74,38 +65,44 @@ class LiveStats:
             "analysis_age_ms_p50_p95": [pct(self.analysis_age_ms, 50), pct(self.analysis_age_ms, 95)],
             "output_delay_ms_p50_p95_p99": [pct(self.output_delay_ms, 50), pct(self.output_delay_ms, 95),
                                             pct(self.output_delay_ms, 99)],
-            "errors": self.errors[:5],
+            "errors": self.errors[:5], "replaced": self.replaced, "expired": self.expired,
+            "peak_queue_bytes": self.peak_queue_bytes, "peak_vram_bytes": self.peak_vram_bytes,
         }
 
 
-@dataclass
-class _Analysis:
-    t: float
-    rects: list[Rect]
-    thumb: np.ndarray | None = None
-
-
-def _thumb(img: np.ndarray) -> np.ndarray:
-    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
-    return cv2.resize(g, (160, 90), interpolation=cv2.INTER_AREA).astype(np.int16)
-
-
 class LiveEngine:
-    def __init__(self, detect: Callable[[Frame], list[Rect]], source: LiveSource, sink: LiveSink,
+    def __init__(self, detect: Callable[[Frame], list[Rect] | Analysis], source: LiveSource, sink: LiveSink,
                  capture_fps: float = 30.0, delay_s: float = 1.5, max_gap_s: float = 1.0,
                  max_queue: int | None = None, clock: Callable[[], float] = time.perf_counter,
-                 motion_max: float | None = 6.0):
-        """``detect(frame)`` returns the boxes to hide in that frame (it may block)."""
+                 *, max_bytes: int = 768 << 20, max_age_s: float | None = None,
+                 kind: str = "floating", ram_bytes: int = 1536 << 20,
+                 vram_bytes: int = 2 << 30, process_bytes: int = 3 << 30):
+        if not all(math.isfinite(x) and x >= 0 for x in (capture_fps, delay_s, max_gap_s)) or not capture_fps:
+            raise ValueError("invalid timing")
+        if kind not in {"hud", "panel", "menu", "floating"}:
+            raise ValueError("invalid motion profile")
+        if max_bytes <= 0 or ram_bytes < max_bytes or vram_bytes <= 0 or process_bytes < ram_bytes:
+            raise ValueError("invalid buffer budget (CPU surfaces only)")
+        self.process_bytes, self.vram_bytes = process_bytes, vram_bytes
+        self.kind, self.max_bytes = kind, max_bytes
+        self.history_bytes = ram_bytes - max_bytes
+        self.max_age_s = delay_s + .5 if max_age_s is None else max_age_s
+        if not math.isfinite(self.max_age_s) or self.max_age_s < delay_s:
+            raise ValueError("invalid deadline")
+        self._queued = 0
+        self._eof = threading.Event()
+        self._publish = threading.RLock()
+        self._control = threading.Lock()
+        self._last_size = None
+        self._last_id = -1
         self.detect = detect
         self.source, self.sink = source, sink
         self.capture_fps = capture_fps
         self.delay_s = delay_s
         self.max_gap_s = max_gap_s
-        # Motion guard: an output frame that differs from both analysed neighbours by more than
-        # this mean absolute difference (0-255, on a 160x90 thumbnail) is blanked: its regions
-        # cannot be trusted (camera turned since the analysis). None disables the guard.
-        self.motion_max = motion_max
-        self.max_queue = max_queue or int(capture_fps * (delay_s + 0.5)) + 2
+        self.max_queue = min(256, int(capture_fps * (delay_s + .5)) + 2) if max_queue is None else max_queue
+        if not 1 <= self.max_queue <= 256:
+            raise ValueError("invalid queue capacity")
         self.clock = clock
         self.stop_event = threading.Event()
         self.stats = LiveStats()
@@ -113,12 +110,30 @@ class LiveEngine:
         self._qlock = threading.Lock()
         self._latest: Frame | None = None
         self._latest_lock = threading.Condition()
-        self._analyses: deque[_Analysis] = deque(maxlen=256)
+        self._analyses: deque[Analysis] = deque(maxlen=256)
         self._alock = threading.Lock()
 
     # ------------------------------------------------------------------ control
     def stop(self) -> None:
-        self.stop_event.set()
+        with self._control:
+            if self.stop_event.is_set():
+                return
+            self.stop_event.set()
+        with self._qlock:
+            self._queue.clear()
+            self._queued = 0
+        try:
+            if hasattr(self.sink, "neutralize"):
+                # Interruptible sinks must latch closed and cancel any in-flight publication.
+                self.sink.neutralize()
+            elif self._last_size:
+                # Legacy synchronous file sinks must finish an in-flight write first.
+                with self._publish:
+                    self.sink.write(Frame.make(self._last_id + 1, self.clock()*1000, safe_slate(self._last_size)))
+                    self.stats.emitted += 1
+                    self.stats.slate_frames += 1
+        except Exception as exc:
+            self.stats.errors.append("neutralize: " + type(exc).__name__)
         with self._latest_lock:
             self._latest_lock.notify_all()
 
@@ -138,21 +153,32 @@ class LiveEngine:
                 now = self.clock()
                 if img is None:
                     if getattr(self.source, "ended", False):
+                        self._eof.set()
                         break
                 else:
                     f = Frame.make(fid, now * 1000.0, img)
                     fid += 1
                     self.stats.captured += 1
+                    if self._last_size and f.size != self._last_size:
+                        # Recalibration must precede publication, even on a resize back.
+                        raise ValueError("live resolution changed")
+                    self._last_size = f.size
+                    if f.image.nbytes > min(self.max_bytes, self.history_bytes):
+                        raise MemoryError("frame exceeds budget")
                     with self._qlock:
-                        if len(self._queue) >= self.max_queue:
-                            self._queue.popleft()  # oldest unsent frame is dropped, never sent raw
+                        if self.stop_event.is_set():
+                            break
+                        while (len(self._queue) >= self.max_queue or self._queued + f.image.nbytes > self.max_bytes):
+                            self._queued -= self._queue.popleft().image.nbytes
                             self.stats.dropped_queue_full += 1
                         self._queue.append(f)
+                        self._queued += f.image.nbytes
+                        self.stats.peak_queue_bytes = max(self.stats.peak_queue_bytes, self._queued)
                     with self._latest_lock:
                         self._latest = f
                         self._latest_lock.notify_all()
                 nxt += period
-                time.sleep(max(0.0, nxt - self.clock()))
+                self.stop_event.wait(max(0.0, nxt - self.clock()))
         except Exception as exc:  # noqa: BLE001
             self._fail("capture", exc)
 
@@ -168,100 +194,71 @@ class LiveEngine:
                     break
                 last_id = f.frame_id
                 t0 = self.clock()
-                rects = self.detect(f)
+                result = self.detect(f)
+                entry = result if isinstance(result, Analysis) else Analysis(f, tuple(result))
+                if entry.frame is not f:
+                    raise ValueError("wrong analysis frame")
+                if self.stop_event.is_set():
+                    break
                 t1 = self.clock()
                 with self._alock:
-                    self._analyses.append(_Analysis(f.pts_ms / 1000.0, list(rects), _thumb(f.image)))
+                    if len(entry.rects) > 4096:
+                        raise ValueError("region budget exceeded")
+                    self._analyses.append(entry)
+                    while self._analyses and (
+                        f.pts_ms - self._analyses[0].frame.pts_ms > 1000 * (self.max_age_s + self.max_gap_s)
+                        or sum(a.frame.image.nbytes + sum(tile.nbytes for _, tile in a.tiles)
+                               for a in self._analyses) > self.history_bytes
+                    ):
+                        self._analyses.popleft()
                 self.stats.analysed += 1
                 self.stats.analysis_ms.append((t1 - t0) * 1000)
                 self.stats.analysis_age_ms.append((t1 - f.pts_ms / 1000.0) * 1000)
         except Exception as exc:  # noqa: BLE001
             self._fail("analysis", exc)
 
-    def _regions_for(self, t: float, final: bool) -> list[Rect] | None:
-        """None = not decidable yet (wait); [] after ``final`` with no coverage = slate."""
-        with self._alock:
-            before = [a for a in self._analyses if a.t <= t]
-            after = [a for a in self._analyses if a.t > t]
-        prev = before[-1] if before else None
-        nxt = after[0] if after else None
-        if nxt is None and not final:
-            return None
-        if prev is None or t - prev.t > self.max_gap_s or nxt is None:
-            if prev is not None and nxt is None and prev.t == t:
-                return list(prev.rects)  # this very frame was analysed
-            return []  # uncovered: caller blanks the frame
-        return list(prev.rects) + list(nxt.rects)
-
-    def _compose(self, f: Frame, rects: list[Rect]) -> np.ndarray:
-        img = np.array(f.image)
-        H, W = img.shape[:2]
-        for r in rects:
-            p = r.pad(max(4, r.h // 2)).clip(W, H)
-            if not p.is_empty:
-                img[p.to_slices()] = OPAQUE_BGR
-        return img
-
     def _output_loop(self) -> None:
         try:
-            while True:
-                stopping = self.stop_event.is_set()
+            while not self.stop_event.is_set():
                 with self._qlock:
                     head = self._queue[0] if self._queue else None
                 if head is None:
-                    if stopping:
-                        break
-                    time.sleep(0.002)
+                    if self._eof.is_set():
+                        return
+                    self.stop_event.wait(.002)
                     continue
-                now = self.clock()
-                t = head.pts_ms / 1000.0
-                due = now - t >= self.delay_s
-                if not due and not stopping:
-                    time.sleep(min(0.005, self.delay_s - (now - t)))
-                    continue
-                regions = self._regions_for(t, final=due or stopping)
-                if regions is None:
-                    time.sleep(0.002)
+                t = head.pts_ms / 1000
+                remaining = t + self.delay_s - self.clock()
+                if remaining > 0:
+                    self.stop_event.wait(remaining)
                     continue
                 with self._qlock:
-                    if self._queue and self._queue[0] is head:
-                        self._queue.popleft()
-                    else:
+                    if not self._queue or self._queue[0] is not head:
                         continue
-                covered = bool(regions) or self._covered_empty(t)
-                if covered and self._moved(head, t):
-                    covered = False
-                    self.stats.motion_blanked += 1
-                if covered:
-                    out = self._compose(head, regions)
-                    self.stats.masked_regions += len(regions)
-                else:
-                    out = safe_slate(head.size)
-                    self.stats.slate_frames += 1
-                self.sink.write(Frame.make(head.frame_id, head.pts_ms, out))
-                self.stats.emitted += 1
-                self.stats.output_delay_ms.append((self.clock() - t) * 1000)
-        except Exception as exc:  # noqa: BLE001
+                    self._queued -= self._queue.popleft().image.nbytes
+                with self._alock:
+                    decision = decide(head, tuple(self._analyses), self.max_gap_s)
+                state, out = compose(head, decision, self.kind)
+                with self._publish:
+                    if self.stop_event.is_set():
+                        return
+                    if self.clock() - t > self.max_age_s:
+                        self.stats.expired += 1
+                        out = None
+                    if out is None:
+                        self.stats.motion_blanked += int(state is State.BLOCKED and decision.anchor is not None)
+                        out = safe_slate(head.size)
+                        self.stats.slate_frames += 1
+                    else:
+                        self.stats.replaced += int(state is State.REPLACED)
+                        self.stats.masked_regions += len(decision.masks)
+                    self.sink.write(Frame.make(head.frame_id, head.pts_ms, out))
+                    self._last_id = head.frame_id
+                    self.stats.emitted += 1
+                    self.stats.output_delay_ms.append((self.clock() - t) * 1000)
+        except Exception as exc:
             self._fail("output", exc)
 
-    def _moved(self, f: Frame, t: float) -> bool:
-        if self.motion_max is None:
-            return False
-        with self._alock:
-            near = [a for a in self._analyses if a.thumb is not None and abs(a.t - t) <= self.max_gap_s]
-        if not near:
-            return True
-        th = _thumb(f.image)
-        return min(float(np.mean(np.abs(th - a.thumb))) for a in near) > self.motion_max
-
-    def _covered_empty(self, t: float) -> bool:
-        """No region to hide, but analyses on both sides within the gap: a clean frame."""
-        with self._alock:
-            before = [a for a in self._analyses if a.t <= t]
-            after = [a for a in self._analyses if a.t > t]
-        return bool(before) and t - before[-1].t <= self.max_gap_s and (bool(after) or before[-1].t == t)
-
-    # ------------------------------------------------------------------ run
     def run(self, duration_s: float | None = None) -> LiveStats:
         t0 = self.clock()
         threads = [threading.Thread(target=self._capture_loop, name="sg-capture", daemon=True),
@@ -270,19 +267,35 @@ class LiveEngine:
         for th in threads:
             th.start()
         try:
+            next_probe = t0
             while not self.stop_event.is_set():
+                if self.clock() >= next_probe:
+                    usage = process_vram_bytes()
+                    if usage is not None:
+                        self.stats.peak_vram_bytes = max(usage, self.stats.peak_vram_bytes or 0)
+                    if ((usage or 0) > self.vram_bytes or
+                            (_peak_working_set_mb() or 0) * 1e6 > self.process_bytes):
+                        self._fail("memory budget", MemoryError())
+                        break
+                    next_probe = self.clock() + .5
                 if duration_s is not None and self.clock() - t0 >= duration_s:
                     break
-                if not threads[0].is_alive():  # source ended
+                if self._eof.is_set() and not threads[2].is_alive():
+                    self.stop_event.set()
                     break
-                time.sleep(0.02)
+                time.sleep(.005)
         except KeyboardInterrupt:
             pass
         finally:
             self.stop()
+            with self._latest_lock:
+                self._latest_lock.notify_all()
             for th in threads:
-                th.join(timeout=30)
-            # frames still queued are flushed through the output loop above (stopping=True)
+                th.join(timeout=.1)
+            with self._alock:
+                self._analyses.clear()
+            with self._latest_lock:
+                self._latest = None
             self.stats.wall_s = self.clock() - t0
             try:
                 self.source.close()
@@ -322,12 +335,16 @@ class ScreenSource:
 
         self._cam = dxcam.create(output_idx=output_idx, region=region, output_color="BGR")
         self._last: np.ndarray | None = None
+        self._last_at = time.perf_counter()
         self.ended = False
 
     def read(self) -> np.ndarray | None:
         img = self._cam.grab()
         if img is None:  # screen unchanged since the last grab: repeat it (constant cadence)
-            return None if self._last is None else self._last
+            if time.perf_counter() - self._last_at > 1:
+                raise TimeoutError("no fresh desktop frame")
+            return self._last
+        self._last_at = time.perf_counter()
         self._last = img
         return img
 

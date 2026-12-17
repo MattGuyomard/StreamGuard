@@ -80,6 +80,8 @@ def probe(provider: str, model: Path | None = None) -> ProbeResult:
     try:
         import onnxruntime as ort
 
+        if provider == "CUDAExecutionProvider" and provider in ort.get_available_providers():
+            ort.preload_dlls()
         if provider not in ort.get_available_providers():
             return ProbeResult(provider, False, reason="not in this onnxruntime build")
         so = ort.SessionOptions()

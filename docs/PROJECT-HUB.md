@@ -3,8 +3,8 @@ tags: [streamguard, hub]
 ---
 # StreamGuard — Project Hub
 
-> [!info] Phase 1 — moteur statique (MVP livré le 2026-12-17)
-> Moteur image + Test Lab fonctionnels et testés sur fixtures synthétiques. Aucun jeu réel testé. Vidéo, capture et OBS non implémentés. Ce coffre est la source de contexte partagée entre Claude Code et Codex.
+> [!info] Phase 3 — prototype direct v0.8.0
+> [[AUDIT-0.7.0]] · [[VALIDATION-0.8.0]] · [[HANDOFF]]. Le profil synthétique calibré passe le premier palier. Le rejeu général reste impropre à la diffusion.
 
 ## Navigation
 - [[PROJECT-STATE]] — état et prochain travail

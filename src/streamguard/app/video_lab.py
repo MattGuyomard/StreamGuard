@@ -361,8 +361,8 @@ class VideoLabPage(QWidget):
         out = self._pending_out
         self._busy = False
         self._report, self._out_path = report, out
-        blocked = sum(s.state is FrameState.BLOCKED for s in report.frames)
-        degraded = sum(s.state is FrameState.DEGRADED for s in report.frames)
+        blocked = report.states[FrameState.BLOCKED]
+        degraded = report.states[FrameState.DEGRADED]
         if report.cancelled:
             self._set_chip("Annulé · sortie incomplète", "warning")
         elif blocked:
@@ -422,7 +422,8 @@ class VideoLabPage(QWidget):
         self.view_src.set_image(bgr_to_pixmap(a) if a is not None else None)
         self._draw_zones()
         self.view_out.set_image(bgr_to_pixmap(b) if b is not None else None)
-        st = self._report.frames[i] if self._report and i < len(self._report.frames) else None
+        offset = i - (self._report.frames_out - len(self._report.frames)) if self._report else -1
+        st = self._report.frames[offset] if self._report and 0 <= offset < len(self._report.frames) else None
         if st:
             col = STATE_COLORS[st.state]
             kf = " · OCR" if st.keyframe else ""

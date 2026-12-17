@@ -85,7 +85,34 @@ def _vcall(obj: ctypes.c_void_p, index: int, restype, *args_types):
     return ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *args_types)(vtbl[index])
 
 
-def _gpus_dxgi() -> list[GpuInfo]:
+def process_vram_bytes() -> int | None:
+    """Process-local DXGI segment usage on node 0 of each hardware adapter."""
+    usage = []
+    try:
+        _gpus_dxgi(usage)
+    except (OSError, AttributeError):
+        return None
+    return sum(usage) if usage else None
+
+
+def _local_usage(adapter):
+    iid = _GUID(0x645967A4, 0x1392, 0x4310,
+                (ctypes.c_ubyte * 8)(0xa7, 0x98, 0x80, 0x53, 0xce, 0x3e, 0x93, 0xfd))
+    obj = ctypes.c_void_p()
+    query = _vcall(adapter, 0, ctypes.c_long, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p))
+    if query(adapter, ctypes.byref(iid), ctypes.byref(obj)) != 0:
+        raise OSError("IDXGIAdapter3 unavailable")
+    try:
+        info = (ctypes.c_uint64 * 4)()  # budget, usage, available reservation, reservation
+        read = _vcall(obj, 14, ctypes.c_long, wintypes.UINT, wintypes.UINT, ctypes.c_void_p)
+        if read(obj, 0, 0, ctypes.byref(info)) != 0:
+            raise OSError("QueryVideoMemoryInfo unavailable")
+        return info[1]
+    finally:
+        _vcall(obj, 2, wintypes.ULONG)(obj)
+
+
+def _gpus_dxgi(usage=None) -> list[GpuInfo]:
     dxgi = ctypes.WinDLL("dxgi")
     factory = ctypes.c_void_p()
     hr = dxgi.CreateDXGIFactory1(ctypes.byref(_IID_IDXGIFactory1), ctypes.byref(factory))
@@ -103,6 +130,8 @@ def _gpus_dxgi() -> list[GpuInfo]:
             try:
                 desc = _DXGI_ADAPTER_DESC1()
                 if _vcall(adapter, 10, ctypes.c_long, ctypes.POINTER(_DXGI_ADAPTER_DESC1))(adapter, ctypes.byref(desc)) == 0:
+                    if usage is not None and not desc.Flags & _DXGI_ADAPTER_FLAG_SOFTWARE:
+                        usage.append(_local_usage(adapter))
                     out.append(GpuInfo(desc.Description, VENDORS.get(desc.VendorId, f"0x{desc.VendorId:04X}"),
                                        desc.VendorId, desc.DedicatedVideoMemory // 2**20,
                                        desc.SharedSystemMemory // 2**20,

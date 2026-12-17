@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 — 2026-12-17 — prototype de phase 3
+- Branche dédiée, audit [[AUDIT-0.7.0]], résultats et restrictions [[VALIDATION-0.8.0]].
+- Vérification OCR en échec fermée, décision temporelle atomique, masquage local des changements, neutralisation et budgets surveillés.
+- Fournisseur ONNX explicite, reconnaissance des lignes par lots, conservation des premières lectures, reconstruction locale et réemploi des gris.
+- Suivi vidéo dans le circuit rapide, alias sur plaques opaques vérifiées, outils de mesure des tenseurs et du débit utile. Aucun changement de dépendances.
+
 ## 0.7.0 — 2026-12-17 — sécurité du PC, matériel, direct (prototype)
 - Exigences permanentes : sécurité du PC et produit grand public ([[REQUIREMENTS]], D047).
 - `system/hardware.py` : CPU, RAM, GPU et VRAM (DXGI), moteurs présents, sans droits administrateur. `system/backends.py` : essai réel de chaque moteur, choix selon le fabricant, modes Performance / Équilibré / Qualité (D048).

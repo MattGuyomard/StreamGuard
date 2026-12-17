@@ -111,7 +111,8 @@ class VideoReport:
     keyframes: int = 0
     cuts: list[int] = field(default_factory=list)
     max_buffered: int = 0
-    frames: list[FrameStats] = field(default_factory=list)
+    frames: deque[FrameStats] = field(default_factory=lambda: deque(maxlen=4096))
+    states: dict[FrameState, int] = field(default_factory=lambda: dict.fromkeys(FrameState, 0))
     timings_ms: dict = field(default_factory=dict)
     wall_s: float = 0.0
     processed_fps: float = 0.0
@@ -119,7 +120,7 @@ class VideoReport:
     cancelled: bool = False
     duplicates: int = 0  # frames identical to the previous one (output reused, no processing)
     motion_keyframes: int = 0  # keyframes forced by fast camera motion
-    errors: list[str] = field(default_factory=list)
+    errors: deque[str] = field(default_factory=lambda: deque(maxlen=256))
 
 
 def _peak_working_set_mb() -> float | None:
@@ -261,11 +262,17 @@ class VideoProtector:
                               interpolation=cv2.INTER_CUBIC)
             res = self.pipe.ocr.detect(crop)
             inside = lambda b: r.x <= b.x + b.w / 2 < r.x + r.w and r.y <= b.y + b.h / 2 < r.y + r.h  # noqa: E731
+            # A second pass may miss a reliable first reading. Preserve it as evidence.
+            originals = [(t, b) for t, b in words if inside(b)]
             words = [(t, b) for t, b in words if not inside(b)]
             for w in res.words:
                 b = w.rect
                 words.append((w.text, Rect(r.x + int(b.x / scale), r.y + int(b.y / scale),
                                            max(1, int(round(b.w / scale))), max(1, int(round(b.h / scale))))))
+            for text, box in originals:
+                if not any(self._same_text(text, t) and not box.intersection(b).is_empty
+                           for t, b in words):
+                    words.append((text, box))
         return words
 
     def _detect(self, frame: Frame) -> list[Detection]:
@@ -399,13 +406,14 @@ class VideoProtector:
         return a == b or (len(a) >= 5 and close_text(a, b))
 
     def _carry(self, frames: list[Frame], start: list[Detection], end_frame: Frame,
-               end: list[Detection], min_score: float = 0.7, max_age: int = 2) -> int:
+               end: list[Detection], min_score: float = 0.7, max_age: int = 2, grays=None) -> int:
         """Names seen at the previous keyframe but not re-read at this one (OCR misses small
         or moving text from frame to frame) are tracked to this keyframe and kept, so a name
         stays hidden while it remains visible (at most ``max_age`` keyframes without a new
         reading, to avoid a stale track drifting onto the scene). Returns how many were carried."""
         carried = 0
-        grays = [to_gray(f.image) for f in frames] + [to_gray(end_frame.image)]
+        if grays is None:
+            grays = [to_gray(f.image) for f in frames] + [to_gray(end_frame.image)]
         for d in start:
             if d.held or not d.text or d.age >= max_age or any(self._same_text(d.text, e.text) for e in end):
                 continue
@@ -420,12 +428,12 @@ class VideoProtector:
         return carried
 
     def _track_chunk(self, frames: list[Frame], start: list[Detection],
-                     end_frame: Frame | None, end: list[Detection], end_inside: bool) -> list[list[Detection]]:
+                     end_frame: Frame | None, end: list[Detection], end_inside: bool, grays=None) -> list[list[Detection]]:
         """Regions per frame of ``frames`` (frames[0] is the start keyframe)."""
         n = len(frames)
         per: list[list[Detection]] = [[] for _ in range(n)]
         per[0].extend(start)
-        with PROFILER.stage("track.gray_convert"):
+        if grays is None:
             grays = [to_gray(f.image) for f in frames]
         # Texts read at both keyframes: interpolate their box (robust to camera motion, where
         # template matching of small repeated rows can jump to the wrong row).
@@ -463,7 +471,7 @@ class VideoProtector:
         # validated against its own template; otherwise per-box template tracking.
         todo = [(si, d) for si, d in enumerate(start) if si not in paired_start]
         with PROFILER.stage("track.planar"):
-            planar = self._planar_forward(grays, [d for _, d in todo]) if (self.planar and todo and n > 1) else None
+            planar = self._planar_forward(grays[:n], [d for _, d in todo]) if (self.planar and todo and n > 1) else None
         for k, (si, d) in enumerate(todo):
             tr: Track = self.tracker.start(grays[0], d.rect)
             for i in range(1, n):
@@ -486,7 +494,7 @@ class VideoProtector:
                 per[n - 1].extend(end)
                 anchor_gray, first = grays[n - 1], n - 2
             else:
-                anchor_gray, first = to_gray(end_frame.image), n - 1
+                anchor_gray, first = grays[n] if len(grays) > n else to_gray(end_frame.image), n - 1
             for ei, d in enumerate(end):
                 if ei in paired_end:
                     continue
@@ -595,6 +603,8 @@ class VideoProtector:
                 if prev is None or prev[0].font.path != family.font.path:
                     if self.sprites is not None:
                         self.sprites.drop(d.text)  # rendered with another font
+                if len(self._col_style) >= 1024:
+                    self._col_style.pop(next(iter(self._col_style)))
                 self._col_style[d.text] = (family, flat)
 
     @staticmethod
@@ -671,7 +681,7 @@ class VideoProtector:
                 reqs.append(RegionRequest(TextRegion.manual(r), ReplacementMode.MASK))
         t = time.perf_counter()
         if reqs:
-            res = self.pipe.protect(np.array(frame.image), reqs, known_regions=regions, verify=keyframe)
+            res = self.pipe.protect(frame.image, reqs, known_regions=regions, verify=keyframe)
             image, pstate = res.image, res.state
         else:
             with PROFILER.stage("copy.frame"):
@@ -679,6 +689,8 @@ class VideoProtector:
         if res is not None and pstate is not OutputState.BLOCKED:
             for req, rep in zip(reqs, res.reports):
                 if keyframe and req.region.text and rep.font_match is not None:
+                    if len(self._fonts) >= 1024:
+                        self._fonts.pop(next(iter(self._fonts)))
                     self._fonts[req.region.text] = rep.font_match
                 if (self.sprites is not None and req.region.text and rep.zone is not None
                         and rep.status is RegionStatus.REPLACED and rep.verification == "passed"):
@@ -732,7 +744,7 @@ class VideoProtector:
         t_start = time.perf_counter()
         if self._inc is not None:
             self._inc.reset()
-        tim: dict[str, list[float]] = {"ocr": [], "tracking": [], "protect": [], "frame_total": []}
+        tim = {k: deque(maxlen=4096) for k in ("ocr", "tracking", "protect", "frame_total")}
         total = source.info.frame_count
         buf: list[Frame] = []
         start_dets: list[Detection] | None = None  # None = OCR failed for this chunk
@@ -758,7 +770,7 @@ class VideoProtector:
         # Look-ahead queue: frames whose regions are known (tracked) but not yet rendered.
         # Items: [frame, dets | None (None = slate), keyframe, gray | None, cut_here]
         pending: deque = deque()
-        lookahead = max(0, int(self.policy.lookahead_frames))
+        lookahead = min(120, max(0, int(self.policy.lookahead_frames)))
 
         def drain(keep: int) -> None:
             while len(pending) > keep:
@@ -819,8 +831,11 @@ class VideoProtector:
                 sink.write(out)
             last_out[:] = [image, state]
             rep.frames_out += 1
+            rep.states[state] += 1
+            dup_ids.discard(frame.frame_id)
             rep.frames.append(FrameStats(frame.frame_id, frame.pts_ms, keyframe, frame.frame_id in cut_ids,
                                          n_reg, n_held, state, ft))
+            cut_ids.discard(frame.frame_id)
             if progress:
                 progress(frame.frame_id + 1, total)
 
@@ -839,11 +854,15 @@ class VideoProtector:
                 return
             t = time.perf_counter()
             try:
+                with PROFILER.stage("track.gray_convert"):
+                    grays = [to_gray(f.image) for f in buf]
+                    if end_frame is not None and not end_inside:
+                        grays.append(to_gray(end_frame.image))
                 if end_frame is not None and end_dets is not None and not end_inside:
                     with PROFILER.stage("track.carry"):
-                        self._carry(buf, start_dets, end_frame, end_dets)
+                        self._carry(buf, start_dets, end_frame, end_dets, grays=grays)
                 with PROFILER.stage("track.chunk"):
-                    per = self._track_chunk(buf, start_dets, end_frame, end_dets or [], end_inside)
+                    per = self._track_chunk(buf, start_dets, end_frame, end_dets or [], end_inside, grays)
             except Exception as exc:  # noqa: BLE001
                 rep.errors.append(f"tracking failed ({exc.__class__.__name__}), chunk blocked")
                 for i, f in enumerate(buf):
@@ -857,7 +876,7 @@ class VideoProtector:
                     # back through this chunk first (start keyframe included), then the queue
                     for i, f in enumerate(buf):
                         pending.append([f, per[i], i == 0, None, f.frame_id in cut_ids])
-                    propagate_back(to_gray(end_frame.image), end_dets, news)
+                    propagate_back(grays[-1], end_dets, news)
                     buf = []
                     drain(lookahead)
                     track_ms = (time.perf_counter() - t) * 1000
@@ -880,6 +899,12 @@ class VideoProtector:
                     rep.cancelled = True
                     break
                 rep.frames_in += 1
+                # One GiB for BGR + gray buffered frames, including a chunk and its anchor.
+                capacity = min(256, (1 << 30) // (4 * frame.size[0] * frame.size[1]))
+                if capacity < 3:
+                    raise MemoryError("frame exceeds video budget")
+                chunk_limit = min(self.k, capacity - 2)
+                lookahead = min(lookahead, capacity - chunk_limit - 1)
                 t_an = time.perf_counter()
                 sig = self._signature(frame.image)
                 cut = self._is_cut(prev, frame, prev_sig, sig)
@@ -907,6 +932,8 @@ class VideoProtector:
                     self._col_style.clear()
                     if self.sprites is not None:
                         self.sprites.clear()
+                    if len(rep.cuts) == 4096:
+                        del rep.cuts[0]
                     rep.cuts.append(frame.frame_id)
                     last = buf[-1]
                     if len(buf) > 1:
@@ -915,7 +942,7 @@ class VideoProtector:
                         close_chunk(None, None, end_inside=False)
                     buf = [frame]
                     start_dets = ocr(frame)
-                elif not dup and (frame.frame_id - buf[0].frame_id >= self.k or motion > self.motion_threshold):
+                elif len(buf) >= chunk_limit or (not dup and motion > self.motion_threshold):
                     if frame.frame_id - buf[0].frame_id < self.k:
                         rep.motion_keyframes += 1
                     dets_b = ocr(frame)

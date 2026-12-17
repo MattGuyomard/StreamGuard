@@ -124,3 +124,7 @@ Lecture : avec une analyse toutes les ~1,5 s, une caméra rapide déplace les ps
 
 ## Protocole (phases suivantes)
 Comparer jeu + OBS de référence avec jeu + OBS + moteur. Même scénario, résolution, encodeur et durée ; noter warm-up, versions, paramètres et unité. Mesurer séparément OCR, suivi, rendu et délai de bout en bout avec horodatage monotone. Répéter et consigner la dispersion. 60 FPS signifie une cadence de 16,67 ms par frame, pas nécessairement une latence totale de 16,67 ms si le pipeline est asynchrone.
+
+## 2026-12-17 — 0.8.0, phase 3 expérimentale
+
+Protocole, commandes, essais écartés, consommation et contrôles dans [[VALIDATION-0.8.0]]. Sur 60 images synthétiques à deux emplacements calibrés en 1080p, 9,56 i/s utiles avec alias stable et 8,75 i/s avec nom variable. Sur 220 images réelles redimensionnées en 1080p, délai 2 s, 219 neutres et aucune avec alias lors du dernier essai. Débit hors ligne sur les 12 premières images natives sans prélecture inchangé à 0,37 i/s malgré la réduction des coûts du rendu. Pas de validation générale.

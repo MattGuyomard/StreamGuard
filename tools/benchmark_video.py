@@ -75,7 +75,7 @@ def main() -> int:
         rep = prot.process(ListSource(clip.frames, clip.fps), sink)
         wall = time.perf_counter() - t
         leaked = leaks(pipe.ocr, sink.frames, clip.truth)
-        states = {s.value: sum(f.state is s for f in rep.frames) for s in FrameState}
+        states = {s.value: rep.states[s] for s in FrameState}
         runs.append({
             "keyframe_interval": k,
             "frames_in": rep.frames_in,

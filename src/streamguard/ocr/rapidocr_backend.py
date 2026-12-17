@@ -29,11 +29,15 @@ def _poly(box) -> tuple[tuple[float, float], ...]:
 class RapidOcrBackend(OcrBackend):
     name = "rapidocr"
 
-    def __init__(self, min_confidence: float = 0.5, max_side_len: int = 4096, use_gpu: bool = False):
+    def __init__(self, min_confidence: float = 0.5, max_side_len: int = 4096, use_gpu: bool = False,
+                 provider: str | None = None):
         self.min_confidence = min_confidence
         self.max_side_len = max_side_len
         self.use_gpu = use_gpu
         self.device = "cpu"
+        self.provider = provider
+        self.sessions = {}
+        self.calls = {"det": 0, "cls": 0, "rec": 0}
         self._engine = None
         self._lock = threading.Lock()
 
@@ -45,13 +49,31 @@ class RapidOcrBackend(OcrBackend):
                 from rapidocr import RapidOCR
 
                 params = {"Global.log_level": "error", "Global.max_side_len": self.max_side_len}
-                if self.use_gpu and self.gpu_available():
-                    # DirectML (any DX12 GPU, Windows). Needs the onnxruntime-directml wheel;
-                    # without it the CPU provider is used (same results, measured).
-                    params["EngineConfig.onnxruntime.use_dml"] = True
-                    self.device = "directml"
+                from streamguard.system.backends import PROVIDERS
+                provider = self.provider or ("DmlExecutionProvider" if self.use_gpu and self.gpu_available()
+                                             else "CPUExecutionProvider")
+                if provider != "CPUExecutionProvider":
+                    key = PROVIDERS[provider]
+                    if not key:
+                        raise ValueError("unsupported provider")
+                    if provider == "CUDAExecutionProvider":
+                        import onnxruntime as ort
+                        ort.preload_dlls()
+                    params[key] = True
                 self._engine = RapidOCR(params=params)
-                self._engine(np.full((32, 64, 3), 255, np.uint8))
+                # Lazy sessions for orientation and recognition need actual text.
+                import cv2
+                sample = np.zeros((96, 256, 3), np.uint8)
+                cv2.putText(sample, "Sample123", (12, 65), 0, 1.1, (255, 255, 255), 2)
+                self._engine(sample)
+                sessions = {k: getattr(self._engine, "text_" + k).session.session.get_providers()
+                            for k in ("det", "cls", "rec")}
+                if any(not ps or ps[0] != provider for ps in sessions.values()):
+                    raise RuntimeError("unexpected execution provider")
+                self.sessions = sessions
+                self.provider = provider
+                self.device = {"CPUExecutionProvider": "cpu", "CUDAExecutionProvider": "cuda",
+                               "DmlExecutionProvider": "directml"}[provider]
             except Exception as exc:  # noqa: BLE001 - any backend failure means "unavailable"
                 self._engine = None
                 raise OcrUnavailableError(f"RapidOCR could not start: {exc.__class__.__name__}") from exc
@@ -65,6 +87,28 @@ class RapidOcrBackend(OcrBackend):
         except Exception:  # noqa: BLE001
             return False
 
+    def recognize_lines(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
+        """Already located horizontal lines, orientation then recognition, no DB detection."""
+        if not crops:
+            return []
+        self.warmup()
+        try:
+            from rapidocr.ch_ppocr_rec.typings import TextRecInput
+            with self._lock, PROFILER.stage("ocr.lines"):
+                results = []
+                for i in range(0, len(crops), 6):
+                    batch = [np.ascontiguousarray(c) for c in crops[i:i+6]]
+                    oriented = self._engine.text_cls(batch)
+                    rec = self._engine.text_rec(TextRecInput(img=oriented.img_list))
+                    self.calls["cls"] += 1
+                    self.calls["rec"] += 1
+                    results.extend(zip(rec.txts, map(float, rec.scores), strict=True))
+                if len(results) != len(crops):
+                    raise ValueError("incomplete OCR batch")
+                return results
+        except Exception as exc:
+            raise OcrUnavailableError("line recognition failed") from exc
+
     def detect_boxes(self, image_bgr: np.ndarray) -> list[Rect]:
         """Text presence only (detection model, no recognition): axis-aligned line boxes."""
         if image_bgr is None or image_bgr.ndim != 3 or image_bgr.shape[2] != 3:
@@ -76,6 +120,7 @@ class RapidOcrBackend(OcrBackend):
                 res = self._engine(np.ascontiguousarray(image_bgr), use_det=True, use_cls=False, use_rec=False)
         except Exception as exc:  # noqa: BLE001
             raise OcrUnavailableError(f"RapidOCR failed: {exc.__class__.__name__}") from exc
+        self.calls["det"] += 1
         PROFILER.add("ocr.det_only", (time.perf_counter() - t0) * 1000)
         boxes = getattr(res, "boxes", None)
         if boxes is None:
@@ -94,9 +139,12 @@ class RapidOcrBackend(OcrBackend):
                                    return_word_box=True)  # explicit: RapidOCR keeps the last flags
         except Exception as exc:  # noqa: BLE001
             raise OcrUnavailableError(f"RapidOCR failed: {exc.__class__.__name__}") from exc
+        self.calls["det"] += 1
         el = getattr(res, "elapse_list", None)
         if el and len(el) == 3:
             for name, sec in zip(("ocr.det", "ocr.cls", "ocr.rec"), el):
+                if sec and name != "ocr.det":
+                    self.calls[name[4:]] += 1
                 PROFILER.add(name, (sec or 0.0) * 1000)
         PROFILER.add("ocr.call", (time.perf_counter() - t0) * 1000)
         out = OcrResult(self.name, (w, h))

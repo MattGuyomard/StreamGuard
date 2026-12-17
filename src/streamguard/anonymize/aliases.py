@@ -111,6 +111,8 @@ class AliasManager:
             return norm
         if norm in self._resolved:
             return self._resolved[norm]
+        if len(self._resolved) >= 8192:
+            raise RuntimeError("alias budget exhausted")
         for c in self._canon:
             if same_player(norm, c):
                 self._resolved[norm] = c
@@ -144,12 +146,16 @@ class AliasManager:
             return n
         ident = self._identity(name)
         if ident not in self._numbers:
+            if len(self._numbers) >= 8192:
+                raise RuntimeError("alias budget exhausted")
             self._numbers[ident] = self._next
             self._next += 1
         return self._numbers[ident]
 
     def _generate(self, name: str | None) -> str:
         ident = self._identity(name) if name and name.strip() else secrets.token_hex(8)
+        if len(self._generated) >= 8192:
+            raise RuntimeError("alias budget exhausted")
         if ident in self._generated:
             return self._generated[ident]
         for _ in range(64):

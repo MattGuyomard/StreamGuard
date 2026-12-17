@@ -16,6 +16,7 @@ recognition (D044).
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 
 import cv2
@@ -34,7 +35,7 @@ class IncrementalStats:
     boxes: int = 0
     reused_boxes: int = 0
     recognised_crops: int = 0
-    history: list = field(default_factory=list)  # per read: (mode, boxes, reused, crops)
+    history: deque = field(default_factory=lambda: deque(maxlen=1024))  # per read: (mode, boxes, reused, crops)
 
 
 class IncrementalReader:
@@ -146,6 +147,13 @@ class IncrementalReader:
 
     def _recognise(self, image: np.ndarray, changed: list[Rect], reused: list[Word]) -> list[Word]:
         H, W = image.shape[:2]
+        if hasattr(self.backend, "recognize_lines") and changed:
+            crops = [image[b.pad(2).clip(W, H).to_slices()] for b in changed]
+            lines = self.backend.recognize_lines(crops)
+            self.stats.recognised_crops += len(crops)
+            if any(not t or score < .9 or len(t.split()) > 1 for t, score in lines):
+                return self.full_read(image)
+            return reused + [(t, b) for b, (t, _) in zip(changed, lines, strict=True)]
         crops: list[Rect] = []
         for b in changed:
             win = b.pad(max(6, b.h // 2)).clip(W, H)

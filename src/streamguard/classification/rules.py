@@ -119,6 +119,8 @@ class RuleBasedClassifier:
         times before it is learned (one layout false positive must not spread to every
         occurrence of an ordinary word); gamer-tag shapes are learned at once. Fragments of an
         already known name (truncated at the image edge) are not learned separately."""
+        if len(self._known) >= 4096 or len(self._pending) >= 8192:
+            raise RuntimeError("identity budget exhausted")
         if not self.learnable(name):
             return False
         norm = normalize_name(name)

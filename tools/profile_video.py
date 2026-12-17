@@ -81,7 +81,7 @@ def main() -> int:
         "machine": platform.processor(), "ocr_device": getattr(pipe.ocr, "device", "?"),
         "video": {"size": [src.info.width, src.info.height], "fps": src.info.fps, "frames": rep.frames_out},
         "k": a.k, "prescan_s": round(prescan_s, 1), "wall_s": rep.wall_s, "processed_fps": rep.processed_fps,
-        "keyframes": rep.keyframes, "states": {s.value: sum(f.state is s for f in rep.frames) for s in FrameState},
+        "keyframes": rep.keyframes, "states": {s.value: rep.states[s] for s in FrameState},
         "peak_memory_mb": rep.peak_memory_mb, "stages": prof,
     }
     print(f"{rep.frames_out} frames, {rep.wall_s:.1f} s, {rep.processed_fps} fps, {rep.keyframes} keyframes, "

@@ -1,17 +1,18 @@
 # État du projet
 
-- Phase active : **3 — direct (prototype)**, v0.7.0 sur `feat/phase1-static-engine` : exigences sécurité du PC et grand public ([[REQUIREMENTS]]), détection du matériel, choix du moteur, capture d'écran, moteur en direct non viable en l'état ([[BENCHMARKS]]), étude d'installation ([[PACKAGING]]).
-- Code : moteur image + moteur vidéo (`src/streamguard/video/`), Test Lab et Video Lab PySide6.
-- Tests : 97 tests (`.\run_tests.bat`), voir [[TESTING]]. Benchmarks synthétiques : image 80/80 détectés, 0 fuite ; vidéo 0 fuite sur 96 images, 2-6 i/s en 480×270 selon K ([[BENCHMARKS]]).
-- Jeux : un extrait Roblox de 7 s testé : pseudos lisibles 1 540 → 17 couples (0.6.0), pas zéro. Aucune compatibilité revendiquée ([[GAME-PROFILES]]).
-- Environnement : Python 3.12.10 (per-user, `py install 3.12`), `.venv` dans le projet, dépendances figées dans `requirements.lock.txt`.
-- Prochain jalon : valider image et vidéo sur de vraies captures / vidéos de jeux (fournies par l'utilisateur, hors Git), puis phase 3 (capture directe Windows).
-- Blocages : aucun technique. Décisions utilisateur ouvertes : licence du produit (D017).
+- Phase 3 expérimentale, version 0.8.0, branche `codex/streamguard-v0.8` issue de `482ca9d`.
+- [[AUDIT-0.7.0]] et [[VALIDATION-0.8.0]] résument les preuves et limites. Premier palier dépassé sur deux zones fixes synthétiques 1080p. Le rejeu général du clip réel reste en échec. Aucun jeu certifié, aucune diffusion autorisée par ces mesures.
+- 110 tests passés avec Python 3.12.10, puis 16 tests ciblés après renforcement de la forme des masques. Dépendances inchangées. Aucun installateur, module C++ ou routage OBS ajouté.
+- Prochaine étape dans [[HANDOFF]]. Priorité à la couverture mesurée des nouveaux textes et au coût du détecteur en mouvement.
 
 ## Obsidian Sync
 Désactivé par l'utilisateur le 2026-12-17 (`docs/.obsidian/core-plugins.json` : `"sync": false`, vérifié).
 
 ## Journal
+### 2026-12-17 — Codex (0.8.0)
+- D053 à D058. Profilage, vérification des providers et essais de rejeu exclusivement locaux. Rendu CPU par fenêtres. Suivi et reconnaissance directe par zones calibrées. Validation générale refusée.
+
+
 ### 2026-12-17 — Claude (0.7.0)
 - Exigences permanentes de l'utilisateur (D047). Matériel et moteurs (D048), CUDA isolé dans `.venv-cuda` (D049, 2,1 Go, hors Git), dxcam (D050), moteur en direct (D051), plan d'installation (D052). Commandes : `pytest tests` → 97 passed ; `tools/live_run.py replay` (3 réglages, audit) ; banc CUDA/DirectML/CPU.
 

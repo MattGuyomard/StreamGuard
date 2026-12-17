@@ -11,7 +11,7 @@ from __future__ import annotations
 import difflib
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -109,7 +109,8 @@ class StaticImagePipeline:
         if ocr is None:
             from streamguard.ocr.rapidocr_backend import RapidOcrBackend
 
-            ocr = RapidOcrBackend(self.config.ocr.min_confidence, self.config.ocr.max_side_len, self.config.ocr.use_gpu)
+            ocr = RapidOcrBackend(self.config.ocr.min_confidence, self.config.ocr.max_side_len, self.config.ocr.use_gpu,
+                                  provider=self.config.ocr.provider)
         self.ocr = ocr
         rc = self.config.render
         self.fonts = fonts or FontLibrary.discover(rc.font_dirs, rc.use_system_fonts)
@@ -159,7 +160,17 @@ class StaticImagePipeline:
                 if req.region.rect.clip(W, H).is_empty:
                     raise ValueError("a selected region lies outside the frame")
                 # Verification is batched below: one OCR pass per group of nearby zones.
-                out, rep, zone = self._protect_region(image_bgr, out, req, forbidden, False)
+                # Private workspace with a halo for neighbouring texture samples.
+                r = req.region.rect
+                win = r.pad(max(32, 5 * r.h)).clip(W, H)
+                sl = win.to_slices()
+                region = replace(req.region, polygon=tuple((x-win.x, y-win.y) for x, y in req.region.polygon))
+                bounds = None if req.bounds is None else replace(req.bounds, x=req.bounds.x-win.x,
+                                                                  y=req.bounds.y-win.y)
+                local = replace(req, region=region, bounds=bounds)
+                patch, rep, z = self._protect_region(image_bgr[sl], out[sl], local, forbidden[sl], False)
+                zone = replace(z, x=z.x+win.x, y=z.y+win.y)
+                out[zone.to_slices()] = patch[z.to_slices()]
                 rep.zone = zone
                 allowed[zone.to_slices()] = True
                 reports.append(rep)
@@ -192,7 +203,8 @@ class StaticImagePipeline:
 
             t = time.perf_counter()
             mask = build_removal_mask(original.shape, analysis, self.config.protection.mask_padding_ratio)
-            zone = mask_bbox(mask).union(fallback_zone)
+            limit = mask_bbox(mask)
+            zone = limit.union(fallback_zone)
             rep.timings_ms["mask"] = _ms(t)
             PROFILER.add("render.mask", rep.timings_ms["mask"])
 
@@ -210,7 +222,6 @@ class StaticImagePipeline:
 
             alias = self.aliases.alias_for(region.text, req.mode, req.custom_text)
             t = time.perf_counter()
-            limit = mask_bbox(mask)
             if req.bounds is not None:
                 limit = limit.intersection(req.bounds)
                 if limit.is_empty:
@@ -234,7 +245,8 @@ class StaticImagePipeline:
         rep.status = RegionStatus.OPAQUE_FALLBACK
         rep.reason = reason
         log.warning("region %s: opaque fallback (%s)", rep.region_id, reason.split(" ")[0])
-        return opaque_fill(image, zone, OPAQUE_BGR), rep, zone
+        image[zone.to_slices()] = OPAQUE_BGR
+        return image, rep, zone
 
     def _verify_batch(self, image: np.ndarray, requests: list[RegionRequest],
                       reports: list[RegionReport]) -> np.ndarray:
@@ -269,6 +281,7 @@ class StaticImagePipeline:
                 except OcrUnavailableError:
                     for _, r in g:
                         r.verification = "unavailable"
+                        out, _, _ = self._fallback(out, r.zone, r, "verification unavailable")
                     continue
                 texts = [x.text for x in res.words + res.lines]
                 for q, r in g:

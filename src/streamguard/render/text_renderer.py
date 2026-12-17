@@ -123,9 +123,11 @@ class TextRenderer:
         arr = self._layers.get(key)
         if arr is None:
             arr = self._draw(text, font, (l, t, r, b), margin, stroke, sdx, sdy, key[6], key[7], key[8], condense)
-            if len(self._layers) >= self.cache_size:
-                self._layers.pop(next(iter(self._layers)))
-            self._layers[key] = arr
+            if self.cache_size and arr.nbytes <= 64 << 20:
+                while (len(self._layers) >= self.cache_size or
+                       sum(a.nbytes for a in self._layers.values()) + arr.nbytes > 64 << 20):
+                    self._layers.pop(next(iter(self._layers)))
+                self._layers[key] = arr
             self.cache_misses += 1
         else:
             self.cache_hits += 1
@@ -143,7 +145,7 @@ class TextRenderer:
             raise RenderError("replacement falls outside the cleared zone")
         sx, sy = dst.x - px, dst.y - py
         src = arr[sy : sy + dst.h, sx : sx + dst.w]
-        alpha = src[..., 3:4] / 255.0
+        alpha = src[..., 3:4].astype(np.float32) / np.float32(255)
         rgb = src[..., :3][..., ::-1]  # RGBA -> BGR
         region = out[dst.to_slices()].astype(np.float32)
         out[dst.to_slices()] = np.clip(region * (1 - alpha) + rgb * alpha, 0, 255).astype(np.uint8)

@@ -1,17 +1,16 @@
 # Relais Claude ↔ Codex
 
-## Dernier relais
-- Date et agent : 2026-12-17, Claude.
-- Branche / commit : `feat/phase1-static-engine`, v0.7.0. Pas de PR.
-- Tâche et statut : itération 0.7 (sécurité du PC, grand public, matériel, CUDA, capture, direct). Règles permanentes : [[REQUIREMENTS]]. Mesures : [[BENCHMARKS]] 0.7.0. Installation : [[PACKAGING]].
-- Fichiers clés : `system/hardware.py`, `system/backends.py`, `live/engine.py`, `tools/live_run.py`.
-- Environnements : `.venv` (produit, DirectML, dxcam) ; `.venv-cuda` (expérience CUDA isolée, non versionnée, supprimable).
-- Commandes et résultats : `.venv\Scripts\python -m pytest tests` → 97 passed ; `tools\live_run.py replay VIDEO OUT.mp4 --delay 3 --max-gap 2`.
-- Prochaine action exacte :
-  1. Direct : analyse ≥ 5/s (OCR sur régions + détection seule à cadence élevée, ou modèle plus léger), suivi entre deux analyses dans la boucle de sortie, rendu d'alias par calques suivis ; mesurer avec un jeu lancé.
-  2. Interface grand public : écran principal (jeu, « Activer la protection », état, arrêt), réglages avancés cachés, guide OBS.
-  3. Build *onedir* de test (PyInstaller) + Inno Setup : taille, démarrage, analyse Windows Defender.
-- Travail non commité à préserver : aucun.
+## Dernier relais — Codex vers Claude, 17 décembre 2026
+
+Branche `codex/streamguard-v0.8`, créée depuis `482ca9d`. Changements locaux non commités à préserver. Lire [[VALIDATION-0.8.0]], [[AUDIT-0.7.0]] et les décisions D053–D058. La phase 3 reste expérimentale. Aucune diffusion publique, aucun composant natif ni installation.
+
+1. Reproduire les deux scénarios de `tools/validate_live.py` et le rejeu privé. Les zones de la fixture ne constituent pas un profil du jeu. Mesurer les appels ORT réels, le débit utile après déduplication et la proportion de zones occultées. Les compteurs du backend comptent des appels logiques.
+2. Priorité au détecteur seul sur annotations locales de l’extrait. Couvrir les panneaux mobiles, les pseudos de moins de 12 px et l’ouverture du menu. Comparer les résolutions et la séparation HUD/décor avant de changer les seuils. Ne pas assouplir la couverture pour augmenter artificiellement les FPS.
+3. Découpler l’arrivée des boîtes protectrices et celle des plaques vérifiées. Aujourd’hui `live/analyzer.py` renvoie les deux ensemble. Le premier résultat attend encore les relectures et le rendu. Tester une publication progressive par identifiant de scène et de frame, sans retirer une protection en attente.
+4. Étendre `live/coverage.py` à plusieurs plans et à un vrai suivi persistant. Ajouter des annotations indépendantes sur le clip privé sans enregistrer de noms. Prévoir une heure de charge avec un consommateur interruptible avant OBS. Ne pas activer l’OCR incrémental par défaut.
+5. Contrôler la silhouette des masques, la taille typographique et les pertes d’interface sous mouvement. Les résultats actuels ne permettent aucune promesse de compatibilité. Le consommateur fichier peut bloquer sur son écriture et l’inférence native en cours peut terminer après arrêt.
+
+Tests exécutés avec `.venv\Scripts\python.exe -m pytest tests -q --tb=short`. Compléter par les commandes de [[VALIDATION-0.8.0]]. L’environnement CUDA séparé est conservé. Ne rien installer pour reprendre ces essais.
 
 ## Reprise rapide
 ```powershell
