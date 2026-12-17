@@ -28,9 +28,11 @@ def _poly(box) -> tuple[tuple[float, float], ...]:
 class RapidOcrBackend(OcrBackend):
     name = "rapidocr"
 
-    def __init__(self, min_confidence: float = 0.5, max_side_len: int = 4096):
+    def __init__(self, min_confidence: float = 0.5, max_side_len: int = 4096, use_gpu: bool = False):
         self.min_confidence = min_confidence
         self.max_side_len = max_side_len
+        self.use_gpu = use_gpu
+        self.device = "cpu"
         self._engine = None
         self._lock = threading.Lock()
 
@@ -41,11 +43,26 @@ class RapidOcrBackend(OcrBackend):
             try:
                 from rapidocr import RapidOCR
 
-                self._engine = RapidOCR(params={"Global.log_level": "error", "Global.max_side_len": self.max_side_len})
+                params = {"Global.log_level": "error", "Global.max_side_len": self.max_side_len}
+                if self.use_gpu and self.gpu_available():
+                    # DirectML (any DX12 GPU, Windows). Needs the onnxruntime-directml wheel;
+                    # without it the CPU provider is used (same results, measured).
+                    params["EngineConfig.onnxruntime.use_dml"] = True
+                    self.device = "directml"
+                self._engine = RapidOCR(params=params)
                 self._engine(np.full((32, 64, 3), 255, np.uint8))
             except Exception as exc:  # noqa: BLE001 - any backend failure means "unavailable"
                 self._engine = None
                 raise OcrUnavailableError(f"RapidOCR could not start: {exc.__class__.__name__}") from exc
+
+    @staticmethod
+    def gpu_available() -> bool:
+        try:
+            import onnxruntime as ort
+
+            return "DmlExecutionProvider" in ort.get_available_providers()
+        except Exception:  # noqa: BLE001
+            return False
 
     def detect(self, image_bgr: np.ndarray) -> OcrResult:
         if image_bgr is None or image_bgr.ndim != 3 or image_bgr.shape[2] != 3:

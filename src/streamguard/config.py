@@ -21,7 +21,7 @@ SCHEMA_VERSION = 1
 class OcrConfig:
     backend: str = "rapidocr"
     min_confidence: float = 0.5
-    use_gpu: bool = False  # CUDA/DirectML providers are not installed by default
+    use_gpu: bool = True  # DirectML when onnxruntime-directml is installed, else CPU (D038)
     # Longest side given to the detector. RapidOCR's default (2000) shrinks 1440p/4K frames and
     # loses small HUD text (scoreboards); 4096 keeps native resolution up to 4K (~+40 % time).
     max_side_len: int = 4096

@@ -2,14 +2,14 @@
 
 ## Dernier relais
 - Date et agent : 2026-12-17, Claude.
-- Branche / commit : `feat/phase1-static-engine`, v0.4.0. Pas de PR.
-- Tâche et statut : fiabilité sur la vraie vidéo puis rendu « natif » (demande de l'utilisateur : Scene Text Editing, cache de textures, composition). Pseudos lisibles 1 540 → 41 couples (−97 %). Recherche : [[RESEARCH-SCENE-TEXT]].
-- Fichiers clés : `video/sprites.py` (nouveau), `video/protector.py` (mouvement, doublons, colonnes, sprites, petits textes, blocs arrière), `pipeline/static_pipeline.py` (`_verify_batch`, `keep_font_size`, `zone`), `reconstruction/inpaint.py` (masque de traits), `style/analyzer.py`, `ocr/rapidocr_backend.py` (`weak`).
-- Commandes et résultats : `.venv\Scripts\python -m pytest tests` → 78 passed. Scripts de mesure sur la vraie vidéo hors dépôt.
+- Branche / commit : `feat/phase1-static-engine`, v0.5.0. Pas de PR.
+- Tâche et statut : itération 0.5 (compréhension de l'interface, identité persistante, rendu validé, panneaux 3D, GPU). Mesures : [[BENCHMARKS]] 0.5.0.
+- Fichiers clés : `classification/rules.py` (`learnable`, consensus, fragments), `anonymize/aliases.py` (`skeleton`, `same_player`, `link`), `video/protector.py` (`_bounds`, `_link_cards`, `_column_members`, `_column_fonts`, `_planar_forward`), `video/tracker.py` (`PlanarTracker`), `ocr/rapidocr_backend.py` (DirectML), `render/text_renderer.py` (hauteur bornée).
+- Commandes et résultats : `.venv\Scripts\python -m pytest tests` → 86 passed. Scripts de mesure sur la vraie vidéo hors dépôt.
 - Prochaine action exacte :
-  1. Vitesse : onnxruntime-directml (GPU) pour l'OCR, détecteur plus léger, flot optique entre deux OCR (L019).
-  2. Un seul alias pour les variantes OCR d'un même pseudo ; chevauchements du menu People (L018).
-  3. Premières images en rotation rapide ; puis phase 3 (capture Windows, compositing GPU des sprites).
+  1. Premières images en rotation rapide (la majorité des fuites restantes).
+  2. Vitesse : rendu/effacement GPU et boucles découplées (OCR asynchrone), OCR limité aux régions changées (L021).
+  3. Alias long contre bouton « + » des cartes ; lignes très déformées (L020). Puis phase 3 (capture Windows).
 - Travail non commité à préserver : aucun.
 
 ## Reprise rapide

@@ -23,6 +23,11 @@ Measure detection recall, false positives and recognition error on annotated exa
 
 Route uncertainty to privacy-failsafe.
 
+## StreamGuard learnings (0.5.0)
+- Never learn names blindly: reject UI words, short all-caps words and fragments of known names; a plain word needs two independent sightings. One learned "and" replaced a whole reward panel.
+- Identity: compare OCR "skeletons" (l/1/i, 0/o, 5/s confusions); partial readings of a known name are that name; different digits mean different players.
+- Keep `Detection.reason` on every detection: diagnose false positives from data, not guesses.
+
 ## Deliverable
 
 Report changed files, actual verification commands/results, limitations and the next step. Do not invent benchmark or test results.

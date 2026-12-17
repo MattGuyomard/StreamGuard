@@ -1,9 +1,9 @@
 # État du projet
 
-- Phase active : **2 — vidéo hors ligne**, v0.4.0 sur la branche `feat/phase1-static-engine` : fiabilité sur la vraie vidéo (−97 % de pseudos lisibles) et composition par sprites, voir [[RESEARCH-SCENE-TEXT]], [[GAME-PROFILES]] et [[HANDOFF]].
+- Phase active : **2 — vidéo hors ligne**, v0.5.0 sur la branche `feat/phase1-static-engine` : compréhension de l'interface (colonnes, cartes), identité persistante, rendu borné, suivi plan, OCR GPU. Voir [[BENCHMARKS]] et [[HANDOFF]].
 - Code : moteur image + moteur vidéo (`src/streamguard/video/`), Test Lab et Video Lab PySide6.
-- Tests : 78 tests (`.\run_tests.bat`), voir [[TESTING]]. Benchmarks synthétiques : image 80/80 détectés, 0 fuite ; vidéo 0 fuite sur 96 images, 2-6 i/s en 480×270 selon K ([[BENCHMARKS]]).
-- Jeux : un extrait Roblox de 7 s testé : pseudos lisibles −97 % (0.4.0), pas zéro. Aucune compatibilité revendiquée ([[GAME-PROFILES]]).
+- Tests : 86 tests (`.\run_tests.bat`), voir [[TESTING]]. Benchmarks synthétiques : image 80/80 détectés, 0 fuite ; vidéo 0 fuite sur 96 images, 2-6 i/s en 480×270 selon K ([[BENCHMARKS]]).
+- Jeux : un extrait Roblox de 7 s testé : pseudos lisibles 1 540 → 27 couples (0.5.0), pas zéro. Aucune compatibilité revendiquée ([[GAME-PROFILES]]).
 - Environnement : Python 3.12.10 (per-user, `py install 3.12`), `.venv` dans le projet, dépendances figées dans `requirements.lock.txt`.
 - Prochain jalon : valider image et vidéo sur de vraies captures / vidéos de jeux (fournies par l'utilisateur, hors Git), puis phase 3 (capture directe Windows).
 - Blocages : aucun technique. Décisions utilisateur ouvertes : licence du produit (D017).
@@ -12,6 +12,9 @@
 Désactivé par l'utilisateur le 2026-12-17 (`docs/.obsidian/core-plugins.json` : `"sync": false`, vérifié).
 
 ## Journal
+### 2026-12-17 — Claude (0.5.0)
+- Défauts de la 0.4.0 diagnostiqués sur les données (raison de chaque détection) : « and » appris comme pseudo (Free Rewards), boîtes nom/@id qui se chevauchent (People), variantes OCR. Décisions D037-D042, bugs B012-B013, limites L020-L021. Commandes : `pytest tests` → 86 passed ; vidéo réelle : 27 couples lisibles (41 en 0.4.0), 0,73 i/s.
+
 ### 2026-12-17 — Claude (fiabilité, rendu natif)
 - Fuites restantes analysées (rotations rapides, petits textes, menu animé) et réduites ; recherche STE/polices/inpainting avec licences ; sprites vérifiés, masques de traits, style par colonne, vérification groupée. Décisions D029-D036, limites L018-L019. Commandes : `pytest tests` → 78 passed ; vidéo réelle : 41 couples lisibles (176 avant).
 

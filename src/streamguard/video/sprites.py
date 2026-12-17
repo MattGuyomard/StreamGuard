@@ -59,6 +59,9 @@ class SpriteCache:
     def __contains__(self, key: object) -> bool:
         return key in self._items
 
+    def drop(self, key: str) -> None:
+        self._items.pop(key, None)
+
     def clear(self) -> None:
         self._items.clear()
 

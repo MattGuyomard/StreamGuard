@@ -76,6 +76,13 @@ class TextRenderer:
                 font = load_font(cand.path, size)
                 l, t, r, b = font.getbbox(text, stroke_width=stroke)
 
+        # Height validation: the replacement must fit its container vertically too
+        # (stacked lines such as a display name over an @id must not overlap).
+        if (b - t) > max_rect.h + 1 and max_rect.h > 4:
+            size = max(6, int(size * max_rect.h / max(1, b - t)))
+            font = load_font(cand.path, size)
+            l, t, r, b = font.getbbox(text, stroke_width=stroke)
+            fitted = fitted and size >= 6
         cap_top = font.getbbox("H")[1]
         margin = stroke + max(abs(sdx), abs(sdy)) + 4
         lw, lh = (r - l) + 2 * margin, (b - t) + 2 * margin

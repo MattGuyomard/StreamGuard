@@ -23,6 +23,11 @@ Test unseen games separately from training examples; report coverage per game an
 
 Never read game memory or inject code.
 
+## StreamGuard learnings (0.5.0)
+- Repeated patterns beat word rules: a column of >= 3 aligned names makes every other non-value word in it a name (names read in pieces); exclude values, UI labels and headers above the list.
+- Cards: a display name with an @id just below is one identity (link them, keep the @ form). Stacked OCR boxes overlap: bound each replacement to its own line.
+- 3D panels: track the texts of one surface together with a homography (LK + forward-backward check + RANSAC), re-verify every predicted box; never accept an unverified box.
+
 ## Deliverable
 
 Report changed files, actual verification commands/results, limitations and the next step. Do not invent benchmark or test results.

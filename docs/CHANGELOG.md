@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 — 2026-12-17 — compréhension de l'interface, identité, GPU
+- Diagnostic Free Rewards : le mot « and » avait été appris comme pseudo par la pré-analyse et remplacé dans tout le panneau. Apprentissage filtré : mots d'interface, fragments et mots courts en majuscules refusés, mot ordinaire confirmé deux fois (D037).
+- OCR sur GPU via DirectML (`onnxruntime-directml`, MIT) : ×3,3 sur une image 1440p, mêmes boîtes (D038).
+- Identité persistante : variantes et lectures partielles OCR d'un pseudo = un seul alias, chiffres différents = joueurs différents ; carte de joueur : nom affiché et @id liés (« Joueur 12 » / « @Joueur12 ») (D039).
+- Validation du rendu : alias bornés à leur ligne (fini les chevauchements nom/@id), taille réduite si besoin (D040).
+- Panneaux 3D : suivi plan par homographie (LK + contrôle avant-arrière + RANSAC), chaque boîte revérifiée (D041).
+- Motifs répétés : dans une colonne de pseudos, un mot lu en morceaux ou illisible est un nom ; en-têtes exclus ; style de colonne stable dans le temps (D042).
+- Vraie vidéo : couples pseudo×image lisibles 41 → 27, mots d'interface conservés 88,7 % → 99,4 %, débit 0,35 → 0,73 i/s. 86 tests.
+
 ## 0.4.0 — 2026-12-17 — fiabilité et rendu « natif »
 - Caméra rapide : OCR de chaque image en mouvement (D029) ; images répétées réutilisées.
 - Cache de sprites vérifiés : remplacement rendu une fois puis recollé tant que les pixels d'origine sont identiques, aucun scintillement (`video/sprites.py`, D030).

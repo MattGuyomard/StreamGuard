@@ -21,6 +21,10 @@ Never reduce detection coverage or release unverified frames to improve a benchm
 
 Compare before/after on the same fixtures; label targets versus measured results.
 
+## StreamGuard learnings (0.5.0)
+- OCR on GPU: `onnxruntime-directml` (MIT) + RapidOCR `EngineConfig.onnxruntime.use_dml`; check `ort.get_available_providers()` and fall back to CPU. Measured 3.3x on 1440p with identical boxes: always compare outputs, not only time.
+- Profile per stage (OCR, tracking, protect) with p50/p95/p99 before optimizing; on real video the keyframe (OCR + render + re-read) dominates, tracking is ~25 ms.
+
 ## Deliverable
 
 Report changed files, actual verification commands/results, limitations and the next step. Do not invent benchmark or test results.

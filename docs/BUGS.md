@@ -3,7 +3,7 @@
 ## Limitations connues (2026-12-17, phase 1)
 | ID | Limitation | Gravité | Statut |
 |---|---|---|---|
-| L001 | Fonds texturés près d'autres textes ou de bords : le clonage est refusé, repli Telea + grain qui laisse des traînées verticales visibles | Esthétique | Ouvert |
+| L001 | Fonds texturés près d'autres textes ou de bords : le clonage est refusé, repli Telea + grain qui laisse des traînées verticales visibles | Esthétique | Corrigé en 0.5.0 (D039, D040) ; reste : un alias long peut toucher le bouton « + » d'une carte |
 | L002 | Boîtes de mots OCR approximatives (alignement CTC) : marge horizontale de 0,2 × hauteur ajoutée ; un caractère isolé hors boîte reste possible | Confidentialité (atténuée par la relecture OCR) | Ouvert |
 | L003 | Police : choix parmi 19 polices système, aucune police pixel ou stylisée ; similarité ≠ identification | Esthétique | Ouvert |
 | L004 | Classification par règles : pas de compréhension de l'interface ; suggestions à confirmer | Fonctionnel | Attendu (phase 5) |
@@ -21,7 +21,9 @@
 | L016 | Pré-analyse = deux passes OCR ; impossible en direct | Performance | Attendu |
 | L017 | Alias de taille et graisse variables d'une ligne à l'autre (police estimée par mot) | Esthétique | Corrigé pour les colonnes (D032) |
 | L018 | Variantes OCR d'un même pseudo reçoivent des alias différents (« Joueur 156 » / « Joueur 230 ») ; alias qui se chevauchent sur les cartes du menu People | Esthétique | Ouvert |
-| L019 | OCR de chaque image pendant les mouvements rapides : 0,35 i/s sur CPU en 1440p | Performance | Ouvert (GPU, OCR plus léger) |
+| L019 | OCR de chaque image pendant les mouvements rapides : 0,35 i/s sur CPU en 1440p | Performance | Réduit en 0.5.0 : 0,73 i/s (GPU DirectML) ; 60 i/s non atteint |
+| L020 | Une ligne de classement très déformée (lue en morceaux mélangés) peut donner un alias partiellement dessiné | Esthétique | Ouvert |
+| L021 | Le GPU n'accélère que l'OCR ; effacement, rendu et relecture restent sur CPU (≈ 0,6-1,6 s par keyframe) | Performance | Ouvert (rendu GPU, boucles découplées) |
 
 ## Bugs corrigés pendant le développement
 | ID | Reproduction | Correctif | Test de régression |
@@ -37,6 +39,9 @@
 | B009 | OCR plein cadre réduit à 2000 px : petits textes 1440p perdus | `max_side_len` 4096 (D024) | mesure sur l'extrait réel |
 | B010 | Suivi décroché par une caméra rapide → bloc de secours à côté du pseudo, alias géant sur boîte élargie | Fenêtre 4 h, interpolation, boîte incertaine masquée (D027) | tests vidéo + extrait réel |
 | B011 | Audit : un nom court de 4 lettres détecté dans « Settings » (correspondance floue sur nom court) | Noms ≤ 4 caractères : mot exact | `test_short_names_need_an_exact_word_long_names_are_fuzzy` |
+
+| B012 | « and », « Auto », « YOU », « party », « use » appris comme pseudos par la pré-analyse, puis remplacés partout (panneau Free Rewards) | Apprentissage filtré (D037) | 0.5.0 |
+| B013 | Nom affiché et @id d'une carte People : boîtes OCR qui se chevauchent, deux alias dessinés l'un sur l'autre | Bornes par ligne + cartes liées (D039, D040) | 0.5.0 |
 
 ## Risques
 | Risque | Mitigation | Statut |

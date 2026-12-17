@@ -51,5 +51,29 @@ CPU seul, cette machine. Détails et protocole : [[RESEARCH-SCENE-TEXT]].
 | HUD statique, réutilisation de sprites (test synthétique) | — | 32/32, sortie identique d'une image à l'autre |
 | Vraie vidéo : sprites réutilisés | — | 1 491 réutilisations, 4 046 non réutilisables (décor 3D en mouvement) |
 
+## 2026-12-17 — 0.5.0 : même vidéo, même audit, comparaison à 0.4.0
+RTX 3060 (DirectML pour l'OCR), Ryzen 5 5600X. K=4, score minimal 0,9. Audit OCR d'une image sur deux (110 images) avec les 32 pseudos de référence (non consignés). Scripts hors dépôt.
+
+| Mesure | 0.4.0 | 0.5.0 |
+|---|---|---|
+| Couples pseudo×image lisibles | 41 | **27** |
+| Images avec un pseudo lisible | 19 | **11** |
+| Pseudos distincts encore lisibles au moins une fois | 16 | 13 |
+| Mots d'interface conservés (faux positifs inverses, 2 518 lectures) | 88,7 % | **99,4 %** |
+| Images en secours (bloc opaque sur au moins une zone) | — | 96 / 220 |
+| Débit hors ligne | 0,35 i/s | **0,73 i/s** |
+| Temps par image p50 / p95 / p99 | — | 0,67 / 1,69 / 2,51 s |
+| OCR keyframe p50 / p95 / p99 | — | 1,17 / 1,77 / 1,88 s |
+| Suivi p50 / p95 | — | 26 / 80 ms |
+| Protection (effacement + rendu + relecture) p50 / p95 | 0,9 / 3,8 s | 0,6 / 1,6 s |
+| Mémoire du processus | — | 1,1 Go |
+
+| Mesure ciblée | CPU | GPU (DirectML) |
+|---|---|---|
+| OCR image entière 1440p, p50 (6 images) | 1 821 ms | 558 ms (mêmes 494 boîtes) |
+| OCR d'un recadrage, p50 | 384 ms | 142 ms |
+
+Constats : les fuites restantes sont surtout dans les 6 premières images (panneau qui entre en rotation rapide) et sur des lignes très petites ou floues. 60 i/s reste loin : la keyframe (OCR + rendu + relecture) domine.
+
 ## Protocole (phases suivantes)
 Comparer jeu + OBS de référence avec jeu + OBS + moteur. Même scénario, résolution, encodeur et durée ; noter warm-up, versions, paramètres et unité. Mesurer séparément OCR, suivi, rendu et délai de bout en bout avec horodatage monotone. Répéter et consigner la dispersion. 60 FPS signifie une cadence de 16,67 ms par frame, pas nécessairement une latence totale de 16,67 ms si le pipeline est asynchrone.

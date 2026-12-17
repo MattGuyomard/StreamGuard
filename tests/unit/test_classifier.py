@@ -56,8 +56,19 @@ def test_game_quantities_and_grouped_numbers_are_not_names_or_coordinates():
 def test_learned_names_are_recognised_by_text_and_kept_in_memory_only():
     c = RuleBasedClassifier()
     assert c.classify(r("Talia")).category is not Category.PLAYER_NAME
-    assert c.learn("Talia") and not c.learn("talia") and not c.learn("ab")
+    assert not c.learn("Talia")  # plain word: needs a second structural sighting
+    assert c.learn("talia") and not c.learn("Talia") and not c.learn("ab")
     assert c.classify(r("Talia")).category is Category.PLAYER_NAME
+    assert c.learn("Kettle77")  # gamer-tag shape: learned at once
+    assert c.known_count == 2
+
+
+def test_learning_rejects_ui_words_shouts_and_fragments():
+    c = RuleBasedClassifier(learn_confirmations=1)
+    for w in ("and", "Auto", "YOU", "party", "Claimed", "use", "+10%"):
+        assert not c.learn(w), w
+    assert c.learn("Moonfern")
+    assert not c.learn("Moon") and not c.learn("fern")  # fragments of a known name
     assert c.known_count == 1
 
 
@@ -69,3 +80,10 @@ def test_handles_truncations_and_ocr_variants_of_known_names():
     assert c.classify(r("Qu1ll58213")).category is Category.PLAYER_NAME
     assert c.classify(r("Crystals")).category is not Category.PLAYER_NAME
     assert c.classify(r("Settings")).category is not Category.PLAYER_NAME
+
+
+def test_partial_readings_of_known_names_are_names():
+    c = RuleBasedClassifier(["Quill58213", "Harbor902"])
+    assert c.classify(r("Quill582")).category is Category.PLAYER_NAME  # cut reading
+    assert c.classify(r("Qui11S8213")).category is Category.PLAYER_NAME  # confusions
+    # "Harbor903" is still protected (close to a name); only its alias differs (test_aliases)

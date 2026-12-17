@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Iterable
 
-from streamguard.anonymize.aliases import normalize_name
+from streamguard.anonymize.aliases import normalize_name, same_player
 from streamguard.core.types import TextRegion
 
 AUTO_PROTECT_SCORE = 0.9
@@ -67,6 +67,13 @@ _COMMON_WORDS = {
         "and", "the", "with", "by", "a", "to", "of", "press", "menu", "settings", "options",
         "play", "quit", "back", "ready", "players", "player", "joueur", "joueurs", "tué", "par",
         "eliminated", "headshot", "revived", "knocked", "squad", "party", "chat", "all", "global",
+        # frequent UI / sentence words (never learned as names)
+        "use", "for", "or", "on", "in", "at", "is", "it", "my", "me", "your", "yours", "not",
+        "new", "get", "buy", "shop", "join", "invite", "claim", "claimed", "free", "rewards",
+        "reward", "like", "game", "group", "auto", "walk", "speed", "energy", "people", "server",
+        "friends", "help", "report", "music", "gallery", "edit", "leave", "close", "open", "mute",
+        "rank", "top", "best", "most", "time", "played", "total", "points", "coins", "gems",
+        "et", "le", "la", "les", "de", "des", "du", "un", "une", "pour", "avec", "sur", "dans",
     )
 }
 
@@ -79,16 +86,51 @@ def close_text(a: str, b: str, threshold: float = 0.8) -> bool:
 
 
 class RuleBasedClassifier:
-    def __init__(self, known_names: Iterable[str] = (), ignore_words: Iterable[str] = ()):
+    def __init__(self, known_names: Iterable[str] = (), ignore_words: Iterable[str] = (),
+                 learn_confirmations: int = 2):
         self._known = {normalize_name(n) for n in known_names if n and n.strip()}
         self._ignore = {normalize_name(w) for w in ignore_words}
+        self._pending: dict[str, int] = {}
+        self.learn_confirmations = learn_confirmations
+
+    @staticmethod
+    def learnable(name: str) -> bool:
+        """A structural detection is protected where it is; it is *learned* (recognised by its
+        text elsewhere) only if it looks like a name and not like UI text or an OCR fragment."""
+        t = name.strip()
+        norm = normalize_name(t)
+        if len(norm) < 4 or norm in _COMMON_WORDS:
+            return False
+        if t.isupper() and len(t) <= 5:  # "YOU", "TOP"
+            return False
+        if not any(ch.isalpha() for ch in t):
+            return False
+        return True
+
+    @staticmethod
+    def _tag_shaped(name: str) -> bool:
+        return (any(ch.isdigit() for ch in name) or any(ch in "_-.[]#|~^" for ch in name)
+                or any(a.islower() and b.isupper() for a, b in zip(name, name[1:])))
 
     def learn(self, name: str) -> bool:
         """Remember (in memory only) a name found by another signal, e.g. a scoreboard column,
-        so later frames recognise it by its text even where the layout is not readable."""
-        norm = normalize_name(name)
-        if len(norm) < 3 or norm in self._known or norm in self._ignore:
+        so later frames recognise it by its text even where the layout is not readable.
+        Temporal consensus: a plain word must be seen structurally ``learn_confirmations``
+        times before it is learned (one layout false positive must not spread to every
+        occurrence of an ordinary word); gamer-tag shapes are learned at once. Fragments of an
+        already known name (truncated at the image edge) are not learned separately."""
+        if not self.learnable(name):
             return False
+        norm = normalize_name(name)
+        if norm in self._known or norm in self._ignore:
+            return False
+        if any(k.startswith(norm) or k.endswith(norm) for k in self._known if len(k) > len(norm)):
+            return False
+        if not self._tag_shaped(name.strip()):
+            n = self._pending.get(norm, 0) + 1
+            self._pending[norm] = n
+            if n < self.learn_confirmations:
+                return False
         self._known.add(norm)
         return True
 
@@ -116,6 +158,10 @@ class RuleBasedClassifier:
                 return Classification(Category.PLAYER_NAME, 0.93, ["truncated known name"])
             if len(norm) >= 5 and any(len(k) >= 5 and close_text(norm, k) for k in self._known):
                 return Classification(Category.PLAYER_NAME, 0.93, ["close to a known name (OCR variant)"])
+            if len(norm) >= 5 and norm not in _COMMON_WORDS and any(
+                    len(k) >= 5 and same_player(norm, k) for k in self._known):
+                # partial reading (cut, blurred) or OCR confusion of a known name
+                return Classification(Category.PLAYER_NAME, 0.92, ["OCR fragment/variant of a known name"])
         if _GROUPED_NUMBER.match(stripped) or _QUANTITY.match(stripped) or _DURATION.match(stripped):
             return Classification(Category.NON_SENSITIVE, 0.7, ["number or game quantity"])
         if _IP.search(text):

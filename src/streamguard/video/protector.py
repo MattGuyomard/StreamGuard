@@ -35,7 +35,7 @@ from streamguard.privacy.failsafe import OutputState, RegionStatus, safe_slate
 from streamguard.style.fonts import FontMatch
 from streamguard.video.frames import Frame, VideoSink, VideoSource
 from streamguard.video.sprites import SpriteCache
-from streamguard.video.tracker import TemplateTracker, Track, to_gray
+from streamguard.video.tracker import PlanarTracker, TemplateTracker, Track, to_gray
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +78,7 @@ class Detection:
     rect: Rect
     held: bool = False  # lost track kept as an opaque block
     age: int = 0  # keyframes since the OCR last read it (carried by tracking)
+    reason: str = ""  # why it was detected (diagnostics only: zone, layout, rule:<category>)
 
 
 @dataclass(slots=True)
@@ -133,9 +134,9 @@ def _peak_working_set_mb() -> float | None:
 
 def _stats(values: list[float]) -> dict:
     if not values:
-        return {"p50": 0.0, "p95": 0.0, "max": 0.0, "n": 0}
+        return {"p50": 0.0, "p95": 0.0, "p99": 0.0, "max": 0.0, "n": 0}
     return {"p50": round(float(np.percentile(values, 50)), 2), "p95": round(float(np.percentile(values, 95)), 2),
-            "max": round(float(max(values)), 2), "n": len(values)}
+            "p99": round(float(np.percentile(values, 99)), 2), "max": round(float(max(values)), 2), "n": len(values)}
 
 
 class _OcrFailed(Exception):
@@ -146,7 +147,7 @@ class VideoProtector:
     def __init__(self, pipeline: StaticImagePipeline, policy: VideoPolicy | None = None,
                  keyframe_interval: int = 4, cut_threshold: float = 0.3,
                  tracker: TemplateTracker | None = None, motion_threshold: float = 5.0,
-                 use_sprites: bool = True):
+                 use_sprites: bool = True, use_planar: bool = True):
         if keyframe_interval < 1:
             raise ValueError("keyframe_interval must be >= 1")
         self.pipe = pipeline
@@ -158,9 +159,12 @@ class VideoProtector:
         self.motion_threshold = motion_threshold
         self.dup_tolerance = 6  # max per-pixel difference (0-255) for a repeated frame
         self.tracker = tracker or TemplateTracker()
+        self.planar = use_planar
+        self.planar_tracker = PlanarTracker()
         self.classifier = RuleBasedClassifier(self.policy.known_names)
         self.emergency = False  # True -> every output frame is a neutral slate
         self._fonts: dict[str, FontMatch] = {}
+        self._col_style: dict[str, tuple[FontMatch, bool]] = {}  # text -> (column font, shared size)
         self.sprites: SpriteCache | None = SpriteCache() if use_sprites else None
 
     # ------------------------------------------------------------------ helpers
@@ -254,18 +258,72 @@ class VideoProtector:
             if in_zone and any(ch.isalpha() for ch in text):
                 # Name zone: confidentiality first, any word with a letter is treated as a name
                 # (a header or a quantity drawn inside the zone gets replaced too).
-                structural = True
+                structural, reason = True, "zone"
             elif region.id in board and Category.PLAYER_NAME in self.policy.categories:
-                structural = True
+                structural, reason = True, "layout"
             elif c.category in self.policy.categories and c.score >= self.policy.min_score:
                 structural = c.category is Category.PLAYER_NAME
+                reason = f"rule:{c.category.value}:{(c.reasons or [''])[0]}"
             else:
                 continue
             if structural:
                 if self.policy.learn_names:
                     self.classifier.learn(text)
                 rect = self._room_for_alias(region, regions, W)
-            out.append(Detection(text, rect))
+            out.append(Detection(text, rect, reason=reason))
+        if self.policy.scoreboards and Category.PLAYER_NAME in self.policy.categories:
+            out += self._column_members(regions, out)
+        return out
+
+    def _column_members(self, regions: list[TextRegion], found: list[Detection]) -> list[Detection]:
+        """Repeated pattern: in a column of names (>= 3 left-aligned names), any other word
+        that starts at the column's left edge, within its rows, and is not a value is a name
+        too (a name the OCR read in pieces, e.g. "Fl" + "oppaXD", or misread beyond
+        recognition). Nothing here is learned (pieces are not names on their own)."""
+        from streamguard.classification.layout import is_value
+
+        extra: list[Detection] = []
+        taken = {(d.rect.x, d.rect.y) for d in found}
+        for col in self._columns(found):
+            xs = sorted(d.rect.x for d in col)
+            hs = sorted(d.rect.h for d in col)
+            h = hs[len(hs) // 2]
+            ys = sorted(d.rect.y for d in col)
+            gaps = [b - a for a, b in zip(ys, ys[1:]) if b - a > 0.6 * h]
+            stride = sorted(gaps)[len(gaps) // 2] if gaps else 2 * h
+            x_lo, x_hi = xs[0] - h, xs[-1] + 2 * h
+            y_lo, y_hi = ys[0] - stride * 1.6, ys[-1] + stride * 1.6
+            for r in regions:
+                rr = r.rect
+                if (rr.x, rr.y) in taken or not r.text or is_value(r.text):
+                    continue
+                if self.classifier.classify(r).category is Category.NON_SENSITIVE:
+                    continue  # headers and labels ("MOST", "TIME", "Played")
+                if not any(ch.isalpha() for ch in r.text) or (r.text.isupper() and len(r.text) <= 5):
+                    continue  # rank numbers, "YOU"-style labels
+                if rr.y < ys[0] - 0.5 * h and (any(c.isupper() for c in r.text) and r.text.upper() == r.text
+                                                or abs(rr.x - xs[len(xs) // 2]) > 0.6 * h):
+                    continue  # above the list: a header ("PEARLS HOVERED") unless it is aligned like a row
+                if x_lo <= rr.x <= x_hi and y_lo <= rr.y <= y_hi and 0.5 * h <= rr.h <= 1.8 * h:
+                    extra.append(Detection(r.text, rr, reason="column"))
+                    taken.add((rr.x, rr.y))
+        # Pieces of one name on one row become one detection (one alias per row): merged
+        # with each other and with an adjacent name already found.
+        out: list[Detection] = []
+        for d in extra:
+            target = None
+            for o in found + out:
+                same_row = abs((o.rect.y + o.rect.h / 2) - (d.rect.y + d.rect.h / 2)) < 0.5 * max(o.rect.h, d.rect.h)
+                gap = max(o.rect.x, d.rect.x) - min(o.rect.x2, d.rect.x2)
+                if same_row and gap < 0.8 * max(o.rect.h, d.rect.h):
+                    target = o
+                    break
+            if target is None:
+                out.append(d)
+            else:
+                target.rect = target.rect.union(d.rect)
+                if target in out:
+                    target.text = (target.text or "") + (d.text or "")
         return out
 
     @staticmethod
@@ -372,13 +430,21 @@ class VideoProtector:
                     r = Rect(round(ra.x + (rb.x - ra.x) * t), round(ra.y + (rb.y - ra.y) * t),
                              round(ra.w + (rb.w - ra.w) * t), round(ra.h + (rb.h - ra.h) * t))
                     per[i].append(Detection(d.text, r.pad(pad), held=uncertain))
-        # forward (texts only seen at the start keyframe)
-        for si, d in enumerate(start):
-            if si in paired_start:
-                continue
+        # forward (texts only seen at the start keyframe): texts on one support are followed
+        # together by a homography (LK + forward-backward check + RANSAC), each predicted box
+        # validated against its own template; otherwise per-box template tracking.
+        todo = [(si, d) for si, d in enumerate(start) if si not in paired_start]
+        planar = self._planar_forward(grays, [d for _, d in todo]) if (self.planar and todo and n > 1) else None
+        for k, (si, d) in enumerate(todo):
             tr: Track = self.tracker.start(grays[0], d.rect)
             for i in range(1, n):
                 tr = self.tracker.step(tr, grays[i])
+                pr = planar[i][k] if planar is not None else None
+                if pr is not None:
+                    per[i].append(Detection(d.text, pr))
+                    if tr.lost:  # re-seed the template tracker where the plane says it is
+                        tr = self.tracker.start(grays[i], pr)
+                    continue
                 if tr.lost:
                     hold = tr.rect.pad(max(4, tr.rect.h // 2))
                     for j in range(i, n):
@@ -409,6 +475,44 @@ class VideoProtector:
                     per[i].append(Detection(d.text, tr.rect))
         return [self._merge(p) for p in per]
 
+    def _planar_forward(self, grays: list[np.ndarray], dets: list[Detection]) -> list[list[Rect | None]]:
+        """Per frame, per detection: box predicted by the group's homography and confirmed by
+        the text's own appearance (normalised correlation >= 0.6 within 3 px), else None."""
+        n = len(grays)
+        out: list[list[Rect | None]] = [[None] * len(dets) for _ in range(n)]
+        # groups: texts close to each other (same panel)
+        groups: list[list[int]] = []
+        for k, d in enumerate(dets):
+            for g in groups:
+                if any(not d.rect.pad(3 * d.rect.h).intersection(dets[j].rect).is_empty for j in g):
+                    g.append(k)
+                    break
+            else:
+                groups.append([k])
+        Hh, Ww = grays[0].shape[:2]
+        for g in groups:
+            rects0 = [dets[k].rect.clip(Ww, Hh) for k in g]
+            if any(r.is_empty for r in rects0):
+                continue
+            tpls = [grays[0][r.to_slices()] for r in rects0]
+            pt = self.planar_tracker.start(grays[0], rects0)
+            for i in range(1, n):
+                pt = self.planar_tracker.step(pt, grays[i - 1], grays[i], rects0)
+                if pt.lost:
+                    break
+                for k, r, tpl in zip(g, pt.rects, tpls):
+                    if r.w < 4 or r.h < 4 or abs(r.h - tpl.shape[0]) > 0.5 * tpl.shape[0]:
+                        continue
+                    win = r.pad(3).clip(Ww, Hh)
+                    t = cv2.resize(tpl, (r.w, r.h), interpolation=cv2.INTER_LINEAR)
+                    if win.w < t.shape[1] or win.h < t.shape[0]:
+                        continue
+                    res = cv2.matchTemplate(grays[i][win.to_slices()], t, cv2.TM_CCOEFF_NORMED)
+                    _, score, _, loc = cv2.minMaxLoc(res)
+                    if np.isfinite(score) and score >= 0.6:
+                        out[i][k] = Rect(win.x + loc[0], win.y + loc[1], r.w, r.h)
+        return out
+
     @staticmethod
     def _columns(dets: list[Detection], min_size: int = 3) -> list[list[Detection]]:
         """Left-aligned columns of similar-height names (scoreboards, player lists)."""
@@ -418,7 +522,7 @@ class VideoProtector:
             for g in groups:
                 # nearest member vertically: lists drawn in perspective drift sideways per row
                 g0 = min(g, key=lambda m: abs(m.rect.y - d.rect.y)).rect
-                if (abs(d.rect.x - g0.x) <= 0.6 * g0.h and abs(d.rect.h - g0.h) <= 0.45 * g0.h
+                if (abs(d.rect.x - g0.x) <= 1.0 * g0.h and abs(d.rect.h - g0.h) <= 0.45 * g0.h
                         and abs(d.rect.y - g0.y) <= 5 * g0.h):
                     g.append(d)
                     break
@@ -426,46 +530,93 @@ class VideoProtector:
                 groups.append([d])
         return [g for g in groups if len(g) >= min_size]
 
-    def _column_fonts(self, image: np.ndarray, dets: list[Detection]) -> dict[str, FontMatch]:
+    def _column_fonts(self, image: np.ndarray, dets: list[Detection]) -> None:
         """One font per column: names in the same list share their style in the game, so the
         replacements must too (per-name font search gives inconsistent picks on a few pixels
-        of text). The font with the best summed score over the column wins."""
-        shared: dict[str, FontMatch] = {}
+        of text). The font with the best summed score over the column wins, and it is kept
+        for the column until a cut (temporal consistency: a later keyframe never switches
+        the font of a list already on screen; new rows adopt it). Rows of similar height
+        share one size; a list seen in perspective (3D panel) keeps a size per row."""
         H, W = image.shape[:2]
         for col in self._columns(dets):
-            votes: dict[str, list[FontMatch]] = {}
-            for d in col[:8]:
-                r = d.rect.clip(W, H)
-                if r.is_empty:
+            known = [self._col_style[d.text] for d in col if d.text in self._col_style]
+            if known:
+                family = known[0][0]
+            else:
+                votes: dict[str, list[FontMatch]] = {}
+                for d in col[:8]:
+                    r = d.rect.clip(W, H)
+                    if r.is_empty:
+                        continue
+                    try:
+                        fm = self.pipe.analyzer.analyze(image, TextRegion(
+                            new_region_id("c"), r.as_polygon(), d.text, 1.0, RegionSource.OCR, RegionLevel.WORD)).style.font
+                    except Exception:  # noqa: BLE001 - style vote is best effort
+                        continue
+                    if fm is not None:
+                        votes.setdefault(fm.font.path, []).append(fm)
+                if not votes:
                     continue
-                try:
-                    fm = self.pipe.analyzer.analyze(image, TextRegion(new_region_id("c"), r.as_polygon(), d.text, 1.0,
-                                                                      RegionSource.OCR, RegionLevel.WORD)).style.font
-                except Exception:  # noqa: BLE001 - style vote is best effort
-                    continue
-                if fm is not None:
-                    votes.setdefault(fm.font.path, []).append(fm)
-            if not votes:
-                continue
-            best = max(votes.values(), key=lambda v: sum(m.score for m in v))
-            size = int(np.median([m.size_px for m in best]))
-            fm = FontMatch(best[0].font, max(m.score for m in best), size)
+                best = max(votes.values(), key=lambda v: sum(m.score for m in v))
+                family = FontMatch(best[0].font, max(m.score for m in best), int(np.median([m.size_px for m in best])))
+            hs = [d.rect.h for d in col]
+            flat = max(hs) <= 1.25 * min(hs)
             for d in col:
-                shared[d.text] = fm
-        return shared
+                prev = self._col_style.get(d.text)
+                if prev is None or prev[0].font.path != family.font.path:
+                    if self.sprites is not None:
+                        self.sprites.drop(d.text)  # rendered with another font
+                self._col_style[d.text] = (family, flat)
+
+    @staticmethod
+    def _bounds(dets: list[Detection], W: int, H: int) -> dict[int, Rect]:
+        """Container limits per detection: stacked lines (a display name over an @id, rows of
+        a list) are split at the middle of their overlap so no replacement is drawn over its
+        neighbour. Horizontal neighbours on one line keep the space up to the next word."""
+        out: dict[int, Rect] = {}
+        for i, d in enumerate(dets):
+            r = d.rect
+            top, bottom = r.y - r.h, r.y2 + r.h
+            for j, o in enumerate(dets):
+                if i == j:
+                    continue
+                q = o.rect
+                if min(r.x2, q.x2) <= max(r.x, q.x):  # no horizontal overlap
+                    continue
+                cy, oy = r.y + r.h / 2, q.y + q.h / 2
+                if abs(cy - oy) < 0.5 * min(r.h, q.h):  # same line
+                    continue
+                if oy < cy:
+                    top = max(top, int((q.y2 + r.y) / 2) if q.y2 > r.y else q.y2)
+                else:
+                    bottom = min(bottom, int((r.y2 + q.y) / 2) if r.y2 > q.y else q.y)
+            out[i] = Rect(0, max(0, top), W, max(1, min(H, bottom) - max(0, top)))
+        return out
+
+    def _link_cards(self, dets: list[Detection]) -> None:
+        """Player cards: an @id right under a name is the same player: one alias number."""
+        for d in dets:
+            if not d.text or not d.text.strip().startswith("@"):
+                continue
+            for o in dets:
+                if o is d or not o.text or o.text.strip().startswith("@"):
+                    continue
+                dy = d.rect.y - o.rect.y
+                if 0 < dy <= 1.6 * max(o.rect.h, d.rect.h) and abs(d.rect.x - o.rect.x) <= max(o.rect.h, d.rect.h):
+                    self.pipe.aliases.link(d.text, o.text)
+                    break
 
     def _render(self, frame: Frame, dets: list[Detection], keyframe: bool) -> tuple[np.ndarray, FrameState, dict]:
         H, W = frame.image.shape[:2]
         reqs: list[RegionRequest] = []
+        if keyframe:
+            self._link_cards(dets)
+        bounds = self._bounds(dets, W, H)
         if keyframe and self.policy.shared_column_style:
-            pending = [d for d in dets if not (self.sprites is not None and d.text in self.sprites)]
-            col_fonts = self._column_fonts(frame.image, pending) if len(pending) >= 3 else {}
-            self._fonts.update(col_fonts)
-        else:
-            col_fonts = {}
+            self._column_fonts(frame.image, dets)
         regions: list[TextRegion] = []
         hits: list = []
-        for d in dets:
+        for idx, d in enumerate(dets):
             r = d.rect.clip(W, H)
             if r.is_empty:
                 continue
@@ -478,9 +629,10 @@ class VideoProtector:
                     continue
             mode = ReplacementMode.MASK if d.held else self.policy.mode
             # Keyframes re-run the font search (style may have changed); other frames reuse it.
-            hint = col_fonts.get(d.text) or (None if keyframe or not d.text else self._fonts.get(d.text))
+            col = self._col_style.get(d.text) if d.text else None
+            hint = col[0] if col else (None if keyframe or not d.text else self._fonts.get(d.text))
             reqs.append(RegionRequest(region, mode, self.policy.custom_text, hint,
-                                      keep_font_size=d.text in col_fonts))
+                                      keep_font_size=bool(col and col[1]), bounds=bounds.get(idx)))
         for z in self.policy.fixed_zones:
             r = z.clip(W, H)
             if not r.is_empty:
@@ -518,7 +670,7 @@ class VideoProtector:
         @handles) before protecting, so a name is hidden from its first appearance even if
         it is only recognisable later in the video. Best effort: an OCR failure here only
         skips the frame (the protection pass stays fail-closed). Returns names learned."""
-        step = step or max(2, self.k * 2)
+        step = step or max(2, self.k)  # plain words need 2 sightings to be learned (D037)
         before = self.classifier.known_count
         total = source.info.frame_count
         try:
@@ -641,6 +793,7 @@ class VideoProtector:
                 elif cut:
                     cut_ids.add(frame.frame_id)
                     self._fonts.clear()  # styles never carry across a cut
+                    self._col_style.clear()
                     if self.sprites is not None:
                         self.sprites.clear()
                     rep.cuts.append(frame.frame_id)

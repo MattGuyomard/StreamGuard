@@ -8,7 +8,7 @@ Vérifié le 2026-12-17 sur les métadonnées des paquets installés. Versions e
 | numpy | 2.5.5 | BSD-3-Clause (+ composants 0BSD/MIT/Zlib/CC0) | calcul | permissive |
 | opencv-python-headless | 5.1.0.95 | Apache-2.0 | image, inpainting | permissive |
 | pillow | 13.0.0 | MIT-CMU | rendu FreeType | permissive |
-| onnxruntime | 1.32.0 | MIT | inférence OCR (CPU) | permissive |
+| onnxruntime-directml (Windows) | 1.24.4 | MIT | inférence OCR, GPU DirectML + CPU | permissive ; DirectML fait partie de Windows. Autres OS : `onnxruntime` (MIT) |
 | rapidocr | 3.10.1 | Apache-2.0 | pipeline OCR | dépend aussi de requests, omegaconf, shapely, pyclipper (permissives) |
 | Modèles PP-OCRv6 det/rec small + cls mobile v2 (ONNX) | inclus dans la roue rapidocr | Apache-2.0 (PaddleOCR) | détection / reconnaissance | embarqués, pas de téléchargement à l'exécution |
 | PySide6-Essentials / shiboken6 | 6.12.1 | LGPL-3.0 / GPL | interface | LGPL : lier dynamiquement, permettre le remplacement de Qt, fournir la licence ; à revoir avant distribution commerciale |

@@ -62,6 +62,7 @@ class RegionRequest:
     custom_text: str | None = None
     font_hint: FontMatch | None = None  # cached font (video tracks); skips the font search
     keep_font_size: bool = False  # use the hint's size as is (shared column style)
+    bounds: Rect | None = None  # hard limit for the replacement (never drawn over neighbours)
 
 
 @dataclass(slots=True)
@@ -107,7 +108,7 @@ class StaticImagePipeline:
         if ocr is None:
             from streamguard.ocr.rapidocr_backend import RapidOcrBackend
 
-            ocr = RapidOcrBackend(self.config.ocr.min_confidence, self.config.ocr.max_side_len)
+            ocr = RapidOcrBackend(self.config.ocr.min_confidence, self.config.ocr.max_side_len, self.config.ocr.use_gpu)
         self.ocr = ocr
         rc = self.config.render
         self.fonts = fonts or FontLibrary.discover(rc.font_dirs, rc.use_system_fonts)
@@ -204,7 +205,12 @@ class StaticImagePipeline:
 
             alias = self.aliases.alias_for(region.text, req.mode, req.custom_text)
             t = time.perf_counter()
-            rendered, info = self.renderer.render(rec.image, alias or "", analysis, mask_bbox(mask))
+            limit = mask_bbox(mask)
+            if req.bounds is not None:
+                limit = limit.intersection(req.bounds)
+                if limit.is_empty:
+                    raise ValueError("no room for the replacement")
+            rendered, info = self.renderer.render(rec.image, alias or "", analysis, limit)
             rep.render = {"fitted": info.fitted, "scale": round(info.scale, 3), "font_size": info.font_size,
                           "font": info.font_name, "condense": round(info.condense, 3)}
             rep.timings_ms["render"] = _ms(t)

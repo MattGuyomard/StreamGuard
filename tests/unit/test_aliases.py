@@ -49,3 +49,20 @@ def test_reset_starts_new_session():
     m.alias_for("A", ReplacementMode.NUMBERED)
     m.reset()
     assert m.alias_for("B", ReplacementMode.NUMBERED) == "Joueur 01"
+
+
+def test_ocr_variants_share_one_alias_but_different_players_do_not():
+    from streamguard.anonymize.aliases import AliasManager, ReplacementMode, same_player
+
+    m = AliasManager()
+    n = ReplacementMode.NUMBERED
+    a = m.alias_for("Harbor902", n)
+    assert m.alias_for("Harb0r902", n) == a  # 0/o
+    assert m.alias_for("Hanbor902", n) == a  # one misread letter
+    assert m.alias_for("Harbo", n) == a  # fragment cut at the image edge
+    assert m.alias_for("Harbor903", n) != a  # other digits: other player
+    assert m.alias_for("Moonfern", n) != a
+    assert not same_player("Player", "Player2")
+    assert not same_player("Talia", "Tania7")
+    assert same_player("S4rc4stic", "54rc4stic")
+    assert same_player("nlcwrld", "nicwrld")
