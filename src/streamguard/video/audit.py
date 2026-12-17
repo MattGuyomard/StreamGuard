@@ -18,7 +18,7 @@ from streamguard.pipeline.static_pipeline import text_matches
 
 def name_readable(texts: list[str], name: str) -> bool:
     """Short names (<= 4 chars) must match a whole word exactly: fuzzy matching would flag
-    "Settings" for "Tina". Longer names use the tolerant OCR comparison."""
+    "Settings" for "Ting". Longer names use the tolerant OCR comparison."""
     if len(name.strip()) <= 4:
         n = normalize_name(name)
         return any(normalize_name(w) == n for t in texts for w in t.split())
