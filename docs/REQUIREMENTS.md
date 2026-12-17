@@ -3,6 +3,21 @@
 ## Produit
 Application Windows qui protège le flux de streaming sans modifier le jeu ou l'affichage du joueur. Priorité initiale : anonymisation de pseudos, remplacement cohérent (ex. Joueur 01), style proche de l'original. À terme : cartes, serveur, coordonnées et autres zones sensibles définies par profils.
 
+## Exigences de l'utilisateur, 2026-12-17 (itération 0.7) — permanentes
+### Sécurité du PC (développement et usage)
+- Interdits : overclocking, modification du BIOS, désactivation de Windows Defender ou des protections Windows, modification automatique des pilotes graphiques, modification des processus des jeux, contournement des anti-triche, service système intrusif.
+- Registre : aucune modification sans autorisation explicite. Droits administrateur : seulement si c'est justifié (l'installateur par utilisateur n'en demande pas).
+- Dépendances : sources vérifiées (PyPI, éditeurs officiels), licence et provenance vérifiées, scripts tiers jamais exécutés sans lecture, environnements isolés (venv du projet) plutôt qu'installations globales. Toute modification importante du système : demander en expliquant pourquoi.
+- Moteur : gestion propre des ressources et des erreurs, **arrêt immédiat** possible à tout moment (bouton et raccourci), protection fermée en cas d'échec.
+
+### Produit grand public
+- L'utilisateur final n'utilise jamais de terminal, n'installe ni Python ni CUDA, n'utilise pas Git, ne télécharge pas de modèle, ne choisit aucune bibliothèque, ne modifie aucun fichier de configuration, ne compile rien.
+- Installateur `StreamGuardSetup.exe` : installation guidée, raccourcis Bureau et menu Démarrer, dépendances automatiques, désinstallation propre, vérification du matériel, messages d'erreur compréhensibles. Composants embarqués : licences vérifiées.
+- Détection automatique : processeur, carte graphique, RAM, VRAM, moteurs d'accélération réellement disponibles. Choix automatique du moteur (CUDA, TensorRT, DirectML, OpenVINO, CPU…). Pas d'architecture réservée à une RTX 3060 ; runtimes GPU installés de façon conditionnelle plutôt que tous embarqués.
+- Trois modes : **Performance**, **Équilibré**, **Qualité maximale**, avec adaptation automatique aux capacités (qualité adaptative, ordonnancement dynamique de l'inférence, budgets GPU/VRAM/CPU, température si accessible, résolution adaptative). La confidentialité n'est **jamais** réduite en silence : mode de secours ou message clair « configuration insuffisante ».
+- Parcours : installer → lancer le jeu → ouvrir StreamGuard → choisir le jeu si besoin (détection automatique si possible) → **Activer la protection** → connecter OBS avec un guide. Réglages avancés cachés, jamais nécessaires à un débutant.
+- OBS : configuration guidée proche d'un clic, détection des erreurs quand c'est possible, avertissement si OBS risque de capturer le jeu original ou l'aperçu privé, jamais de diffusion publique démarrée automatiquement.
+
 ## Fonctionnalités
 - Import d'image et de vidéo, aperçu original privé et protégé séparés, puis capture en direct et sortie OBS distincte.
 - Détection OCR locale, classification contextuelle, sélection manuelle de zones, profils par jeu/résolution/interface, suivi temporel.

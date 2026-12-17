@@ -1,8 +1,8 @@
 # État du projet
 
-- Phase active : **2 → 3, vidéo hors ligne vers temps réel**, v0.6.0 sur `feat/phase1-static-engine` : profil par étape, tampon d'anticipation, options GPU comparées ([[GPU-OPTIONS]]). Voir [[BENCHMARKS]] et [[HANDOFF]].
+- Phase active : **3 — direct (prototype)**, v0.7.0 sur `feat/phase1-static-engine` : exigences sécurité du PC et grand public ([[REQUIREMENTS]]), détection du matériel, choix du moteur, capture d'écran, moteur en direct non viable en l'état ([[BENCHMARKS]]), étude d'installation ([[PACKAGING]]).
 - Code : moteur image + moteur vidéo (`src/streamguard/video/`), Test Lab et Video Lab PySide6.
-- Tests : 90 tests (`.\run_tests.bat`), voir [[TESTING]]. Benchmarks synthétiques : image 80/80 détectés, 0 fuite ; vidéo 0 fuite sur 96 images, 2-6 i/s en 480×270 selon K ([[BENCHMARKS]]).
+- Tests : 97 tests (`.\run_tests.bat`), voir [[TESTING]]. Benchmarks synthétiques : image 80/80 détectés, 0 fuite ; vidéo 0 fuite sur 96 images, 2-6 i/s en 480×270 selon K ([[BENCHMARKS]]).
 - Jeux : un extrait Roblox de 7 s testé : pseudos lisibles 1 540 → 17 couples (0.6.0), pas zéro. Aucune compatibilité revendiquée ([[GAME-PROFILES]]).
 - Environnement : Python 3.12.10 (per-user, `py install 3.12`), `.venv` dans le projet, dépendances figées dans `requirements.lock.txt`.
 - Prochain jalon : valider image et vidéo sur de vraies captures / vidéos de jeux (fournies par l'utilisateur, hors Git), puis phase 3 (capture directe Windows).
@@ -12,6 +12,9 @@
 Désactivé par l'utilisateur le 2026-12-17 (`docs/.obsidian/core-plugins.json` : `"sync": false`, vérifié).
 
 ## Journal
+### 2026-12-17 — Claude (0.7.0)
+- Exigences permanentes de l'utilisateur (D047). Matériel et moteurs (D048), CUDA isolé dans `.venv-cuda` (D049, 2,1 Go, hors Git), dxcam (D050), moteur en direct (D051), plan d'installation (D052). Commandes : `pytest tests` → 97 passed ; `tools/live_run.py replay` (3 réglages, audit) ; banc CUDA/DirectML/CPU.
+
 ### 2026-12-17 — Claude (0.6.0)
 - Profilage par étape, tampon d'anticipation (D043), OCR incrémental mesuré et désactivé (D044), alias bornés en largeur et cache (D045), orientation OCR gardée (D046), bugs B014-B015, limite L022. Commandes : `pytest tests` → 90 passed ; vraie vidéo : 17 couples lisibles (27 en 0.5.0), 0,56 i/s ; synthétique : 0 fuite.
 

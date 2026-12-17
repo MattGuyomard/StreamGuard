@@ -12,6 +12,9 @@ Vérifié le 2026-12-17 sur les métadonnées des paquets installés. Versions e
 | rapidocr | 3.10.1 | Apache-2.0 | pipeline OCR | dépend aussi de requests, omegaconf, shapely, pyclipper (permissives) |
 | Modèles PP-OCRv6 det/rec small + cls mobile v2 (ONNX) | inclus dans la roue rapidocr | Apache-2.0 (PaddleOCR) | détection / reconnaissance | embarqués, pas de téléchargement à l'exécution |
 | PySide6-Essentials / shiboken6 | 6.12.1 | LGPL-3.0 / GPL | interface | LGPL : lier dynamiquement, permettre le remplacement de Qt, fournir la licence ; à revoir avant distribution commerciale |
+| dxcam | 0.3.0 | MIT | capture d'écran en direct (Desktop Duplication de Windows) | permissive ; code inspecté (pas de réseau ; installe un gestionnaire SIGTERM pour libérer la capture) |
+| comtypes | 1.5.0 | MIT | appels COM pour dxcam | permissive |
+| onnxruntime-gpu + nvidia-* (CUDA 13, cuDNN 9) | 1.32.0 | MIT ; licences NVIDIA | **expérience isolée** dans `.venv-cuda` (2,1 Go), hors produit | voir [[PACKAGING]] |
 | pytest | 9.2.0 | MIT | tests (dev) | non distribué |
 
 ## Polices

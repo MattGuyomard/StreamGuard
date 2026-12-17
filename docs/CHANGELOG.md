@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 — 2026-12-17 — sécurité du PC, matériel, direct (prototype)
+- Exigences permanentes : sécurité du PC et produit grand public ([[REQUIREMENTS]], D047).
+- `system/hardware.py` : CPU, RAM, GPU et VRAM (DXGI), moteurs présents, sans droits administrateur. `system/backends.py` : essai réel de chaque moteur, choix selon le fabricant, modes Performance / Équilibré / Qualité (D048).
+- CUDA mesuré en environnement isolé : gain modeste, DirectML reste le défaut (D049).
+- Capture d'écran dxcam (D050) ; moteur en direct à trois boucles, files bornées, arrêt immédiat, écran neutre en cas de doute, `tools/live_run.py` (D051). Non viable en l'état : voir [[BENCHMARKS]].
+- Étude d'installation grand public : [[PACKAGING]] (D052).
+- 97 tests.
+
 ## 0.6.0 — 2026-12-17 — vers une architecture temps réel (mesurer d'abord)
 - Profileur par étape (`core/profiling.py`) et `tools/profile_video.py` (timings seulement, aucun texte écrit) : OCR ≈ 53 % du temps, rendu CPU par région ≈ 25-32 %, suivi ≈ 2 %, décodage/encodage ≈ 1-2 %.
 - Tampon d'anticipation (30 images par défaut) : un pseudo lu pour la première fois à l'image N est suivi en arrière (homographie du panneau, boîtes revérifiées) et caché sur les images précédentes du tampon (D043).

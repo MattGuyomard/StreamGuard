@@ -27,6 +27,8 @@ Compare before/after on the same fixtures; label targets versus measured results
 - 0.6.0: use `streamguard.core.profiling.PROFILER` and `tools/profile_video.py` (timings only). Compare variants on the same video with the same audit; absolute times drift with machine load, compare shares.
 - An optimisation that reads fewer names is a regression even if faster (incremental OCR, OCR without the angle classifier were both rejected on measurements).
 
+- 0.7.0: pick engines by a real load probe (`system/backends.probe`), not by the provider list. CUDA vs DirectML on RTX 3060: -8 % full frame, -29 % crop; keep CUDA isolated (`.venv-cuda`), the two onnxruntime wheels cannot share an environment.
+
 ## Deliverable
 
 Report changed files, actual verification commands/results, limitations and the next step. Do not invent benchmark or test results.

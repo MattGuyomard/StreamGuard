@@ -103,5 +103,24 @@ Synthétique (`tools/benchmark_video.py --intervals 4`, 480×270, 96 images) : 0
 
 Paliers temps réel (5/10/15/30/60 i/s) : aucun atteint, 0,56 i/s hors ligne en 1440p. Rien n'est revendiqué.
 
+## 2026-12-17 — 0.7.0 : CUDA contre DirectML, moteur en direct
+Moteurs d'inférence, mêmes 6 images 1440p de la vidéo (2 passages) et même recadrage (10 passages), après préchauffage :
+
+| Moteur | Image entière p50 / p95 | Recadrage p50 | Lignes lues (6 images) |
+|---|---|---|---|
+| CPU (Ryzen 5 5600X) | 1 611 / 1 911 ms | 384 ms | 494 |
+| DirectML (RTX 3060) | 619 / 682 ms | 142 ms | 494 (lectures identiques au CPU) |
+| CUDA 13 + cuDNN 9 (RTX 3060) | 572 / 655 ms | 101 ms | 495 (lectures légèrement différentes) |
+
+Moteur en direct (`tools/live_run.py replay`, vidéo rejouée à sa cadence, sortie masquée en opaque) :
+
+| Réglage | Capture | Analyse | Délai de sortie p50 / p95 | Images neutres | Images avec un pseudo lisible | Mots d'interface conservés |
+|---|---|---|---|---|---|---|
+| délai 1,5 s, écart max 1 s | 22,9 i/s | 0,62/s (1,35 s) | 2,1 / 2,3 s | 64 % | 14 / 103 | 29,5 % |
+| délai 3 s, écart max 2 s | 22,4 i/s | 0,71/s (1,28 s) | 3,0 / 3,2 s | 17 % | 38 / 110 | 74,2 % |
+| idem + garde-fou de mouvement | 19,6 i/s | 0,62/s (1,38 s) | 3,7 / 3,9 s | 56 % | 5 / 97 | 43,4 % |
+
+Lecture : avec une analyse toutes les ~1,5 s, une caméra rapide déplace les pseudos entre deux analyses ; seul l'écran neutre les cache, au prix de la moitié des images. Le direct demande une analyse d'au moins 5/s et un suivi entre analyses. Impact sur un jeu en cours : non mesuré (aucun jeu lancé). La capture plafonne à ~20-23 i/s en 1440p pendant l'analyse (décodage + copie CPU).
+
 ## Protocole (phases suivantes)
 Comparer jeu + OBS de référence avec jeu + OBS + moteur. Même scénario, résolution, encodeur et durée ; noter warm-up, versions, paramètres et unité. Mesurer séparément OCR, suivi, rendu et délai de bout en bout avec horodatage monotone. Répéter et consigner la dispersion. 60 FPS signifie une cadence de 16,67 ms par frame, pas nécessairement une latence totale de 16,67 ms si le pipeline est asynchrone.

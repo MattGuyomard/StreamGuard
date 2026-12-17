@@ -23,6 +23,9 @@ Establish 1080p60 as a target, not a promise.
 
 Test startup, shutdown and rapid transitions with synthetic video.
 
+## StreamGuard learnings
+- 0.7.0: `streamguard.live.engine.LiveEngine` = capture / analysis / output threads, bounded queues, output delay, slate when no analysis covers a frame or when the frame moved (motion guard), immediate stop. Measured: analysis at 0.6-0.7/s is not enough for a fast camera; aim for >= 5/s plus tracking between analyses.
+
 ## Deliverable
 
 Report changed files, actual verification commands/results, limitations and the next step. Do not invent benchmark or test results.

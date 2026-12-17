@@ -47,3 +47,4 @@ Desktop.ini
 /*.webm
 /*.png
 /*.jpg
+.venv-*/

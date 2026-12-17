@@ -102,3 +102,16 @@ flowchart TD
 - `reconstruction/inpaint.build_removal_mask` : traits seulement sur fond texturé.
 - `StaticImagePipeline._verify_batch` : une relecture par groupe de zones.
 - Compositing CPU (numpy). Le passage GPU (textures, DirectML pour l'OCR) est prévu avec la capture directe (phase 3).
+
+## 0.7.0 : architecture produit (cible)
+```
+Jeu (intact) ──► Capture Windows (WGC/DXGI, sans injection) ──► file bornée ──► composition à cadence fixe ──► sortie protégée ──► OBS
+                                      │                                  ▲
+                                      └──► détection/OCR asynchrone ─────┘ (régions + identités, horodatées)
+Matériel détecté (CPU, GPU, RAM, VRAM, moteurs) ──► sélection du moteur + mode (Performance / Équilibré / Qualité) ──► budgets
+Arrêt immédiat : un drapeau partagé arrête capture, inférence et sortie ; la sortie passe à l'écran neutre, jamais à l'image brute.
+```
+- `system/hardware.py` : inventaire du matériel sans droits administrateur (DXGI pour les GPU et la VRAM, API Windows pour la RAM, fournisseurs ONNX Runtime réellement chargeables).
+- `system/backends.py` : ordre de préférence des moteurs selon le matériel et le mode ; un moteur n'est retenu qu'après un essai réel de chargement.
+- `live/` : prototype de capture en direct (boucles découplées, files bornées, arrêt immédiat).
+- Packaging : voir [[PACKAGING]].
