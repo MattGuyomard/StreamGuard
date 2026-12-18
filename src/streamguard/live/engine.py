@@ -408,6 +408,9 @@ class LiveEngine:
                         state, out = compose(head, decision, self.kind, events, placements, motion_result=pre[4])
                 else:
                     events = Counter()
+                    events['inline_' + ('blocked' if decision.state is State.BLOCKED else
+                                        'exact' if decision.future is None else
+                                        'unprepared' if pre is None else 'key_changed')] += 1
                     with PROFILER.stage("live.output.compose_inline"):
                         state, out = compose(head, decision, self.kind, events, placements)
                 self.stats.events.update(events)

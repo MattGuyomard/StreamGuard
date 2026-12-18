@@ -6,8 +6,9 @@ two consistent reads) are remembered. A memory hit lets the next analyses keep t
 region public without spending a recognition slot, as long as:
 
 - the same geometry is detected again (same size, at most 2 px away);
-- the pixels are visually unchanged: at most 1 % of the crop differs by more than 30
-  grey levels from the crop that was read (a changed digit or word invalidates it);
+- the glyphs are unchanged (``ink_stable``): >= 98 % of the read ink within 30 grey
+  levels and almost no new ink (v0.8.4; a changed digit or an added word invalidates it),
+  while the background behind the text may move;
 - the last OCR confirmation is recent (``ttl_ms``); a visual match never refreshes it;
 - no scene cut happened (the caller clears the memory).
 
@@ -29,22 +30,33 @@ from streamguard.core.geometry import Rect
 
 
 def ink_stable(template: np.ndarray, current: np.ndarray) -> bool:
-    """Same glyphs at the same place: the template's ink keeps its brightness and no
-    substantial new ink appears. Background behind HUD text may move freely."""
+    """Same glyphs at the same place; the background behind HUD text may move.
+
+    v0.8.4 (D078), stricter than 0.8.3 after targeted tests showed that a mean difference
+    let one changed digit or an appended short word pass:
+    - ink is defined from the template only (>= 70 % of its maximum, >= 65 grey levels);
+    - >= 98 % of the template's ink pixels stay within 30 grey levels (less for faint
+      text: half the ink/background contrast, at least 6);
+    - new ink (same threshold) outside the template's ink grown by one pixel is at most
+      2 % of the template's ink.
+    Faint text (< 8 ink pixels at that threshold) is never considered stable."""
     if template.shape != current.shape:
         return False
-
-    def ink(g):
-        return cv2.compare(g, max(65, int(.70 * int(g.max()))), cv2.CMP_GE)
-
-    a, b = ink(template), ink(current)
+    level = max(65, int(.70 * int(template.max())))
+    a = cv2.compare(template, level, cv2.CMP_GE)
     na = cv2.countNonZero(a)
     if na < 8:
         return False
-    if cv2.mean(cv2.absdiff(template, current), mask=a)[0] > 25:
+    # Low-contrast text: the allowed change shrinks with the ink/background contrast.
+    bg = float(np.median(template[a == 0])) if na < template.size else 0.
+    contrast = cv2.mean(template, mask=a)[0] - bg
+    limit = max(6, min(30, int(contrast / 2)))
+    far = cv2.bitwise_and(cv2.compare(cv2.absdiff(template, current), limit, cv2.CMP_GT), a)
+    if cv2.countNonZero(far) > .02 * na:
         return False
+    b = cv2.compare(current, level, cv2.CMP_GE)
     extra = cv2.countNonZero(cv2.bitwise_and(b, cv2.bitwise_not(cv2.dilate(a, np.ones((3, 3), np.uint8)))))
-    return extra <= .15 * na
+    return extra <= .02 * na
 
 
 def _near(k: Rect, r: Rect, px: int = 3) -> bool:

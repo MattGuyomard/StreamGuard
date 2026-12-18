@@ -166,4 +166,5 @@ finally:
               dict(sorted(Counter(min(v[4], 10) for v in regs).items())))
         keys = [k for k in an.counts if k.startswith(("job", "ocr_ms", "first_read"))]
         print("counts", {k: v for k, v in an.counts.items() if not k.startswith(("job", "ocr_ms", "first_read"))})
+        print("groups", dict(an._groups.counts))
         print("sched", {k: round(an.counts[k], 1) for k in sorted(keys)})

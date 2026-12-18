@@ -1,13 +1,12 @@
 # Relais Claude ↔ Codex
 
-## Dernier relais — Claude, 18 décembre 2026 (0.8.3)
+## Dernier relais — Claude, 18 décembre 2026 (0.8.4)
 
-Branche `codex/streamguard-v0.8`, version 0.8.3 (au-dessus de `b470437`). Lire [[VALIDATION-0.8.3]] et D068–D072.
+Branche `codex/streamguard-v0.8` (au-dessus de `0a46eb6`). Lire [[VALIDATION-0.8.4]] et D073–D079.
 
-- Fichiers : `live/motion.py` (nouveau), `live/ui_memory.py` (nouveau), `live/coverage.py` (`motion`, `base`, `compose`, tolérance de libération), `live/engine.py` (préparation anticipée), `live/progressive.py` (mémoire, consensus). Tests : `tests/unit/test_motion.py`, ajouts dans `test_progressive.py`, 3 tests adaptés à la tolérance.
-- Commandes : voir « Reproduction » de [[VALIDATION-0.8.3]]. `pytest tests` → 139 passed.
-- Limites : CPU +2 à 3 cœurs (l’analyse ralentit sur Roblox), barre d’actions en mots isolés toujours masquée, deux vidéos de développement seulement.
-- Prochaine action : réduire le coût de `compensate_pooled` (flux partagé entre images voisines, ou calcul GPU), règle de mise en page prudente pour les barres d’actions, extraits inédits annotés (pseudos flottants, apparitions fugitives, rotations rapides, changements de scène).
+- Fichiers : `live/progressive.py` (`RegionSchedule`, budgets, mémoire relue), `live/coverage.py` (association, `partial`, remplissage depuis l'analyse voisine, portée du flot), `live/layout_guard.py` (`GroupEvidence`), `live/ui_memory.py` (`ink_stable` durci), `live/engine.py` (threads OpenCV, compteurs), `live/motion.py` (profilage, saut adaptatif). Outils : `tools/diagnose_public.py`, `--scene panel`. Tests : `tests/unit/test_ui_memory_safety.py`.
+- Limites : 80 % de textes ordinaires non atteint sur les vidéos réelles ; barre d'actions de Roblox (compteurs) ; sorties expirées en mouvement d'image entière ; rendu natif en direct non commencé ; étude des modèles multimodaux reportée.
+- Prochaine action : coût de préparation sur mouvement total (GPU ou flot partagé), rendu natif sur fonds uniformes à partir de `_plate`, règles de mise en page pour les compteurs d'interface, nouvelles séquences réelles annotées.
 
 ## Reprise rapide
 ```powershell

@@ -163,3 +163,9 @@ analyse (détection) ──► Analysis (régions, états ; mémoire d’interfa
 - `live/motion.py` : alignement dense, comparaison en place (tolérance 6) et le long du flux (extrêmes 2×2, tolérance 12), correction d’éclairage en second passage, transport des régions.
 - `live/ui_memory.py` : `UiMemory` (régions publiques confirmées, invalidation par glyphes) et `Consensus` (phrases d’instruction).
 - `coverage.motion` / `coverage.base` / `coverage.compose` : résidu, pixels protégés, plaques. Voir [[VALIDATION-0.8.3]].
+
+## 0.8.4 — ordonnancement et restitution
+- `ProgressiveAnalyzer.refine` : `RegionSchedule` (horloge persistante par région), deux budgets intercalés, lots de 12 ; `GroupEvidence` après `PublicEvidence`.
+- `decide` : paires confirmées par recouvrement → `Decision.partial` (opaque puis pixels identiques, reste depuis l'analyse la plus proche).
+- `motion` renvoie aussi la portée maximale du flot ; `base` n'autorise la restitution sous un masque transporté que si seules des régions publiques sont à portée.
+- `LiveEngine.run` fixe le nombre de threads OpenCV (D074). Voir [[VALIDATION-0.8.4]].

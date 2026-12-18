@@ -1,13 +1,16 @@
 # État du projet
 
-- Phase 3 expérimentale, version 0.8.3, branche `codex/streamguard-v0.8`. Références : 0.8.2 `b470437`, 0.8.1 `bc343a1`.
-- [[VALIDATION-0.8.3]] : compensation de mouvement, mémoire d’interface. Neutres 12–14 % (Roblox) et 3–4 % (Rob Run), aucune exposition intacte sur les zones annotées. Textes ordinaires : progrès sur Rob Run seulement. Roblox reste sous 5 i/s d’alias sur pseudo annoté.
+- Phase 3 expérimentale, version 0.8.4, branche `codex/streamguard-v0.8`. Références : 0.8.3 `0a46eb6`, 0.8.2 `b470437`.
+- [[VALIDATION-0.8.4]] : ordonnancement OCR, restitution des textes confirmés, mémoire durcie. Textes intacts : Roblox 11–14 %, Rob Run 26 %, séquence indépendante 74–78 %. Images neutres < 20 % sur A et B. Aucune fuite lisible sur les zones contrôlées.
 - Validation du direct refusée. Voir [[HANDOFF]].
 
 ## Obsidian Sync
 Désactivé par l'utilisateur le 2026-12-17 (`docs/.obsidian/core-plugins.json` : `"sync": false`, vérifié).
 
 ## Journal
+### 2026-12-18 — Claude (0.8.4)
+- Revue de l'utilisateur sur `0a46eb6` traitée par mesures. D073–D079. Référence 0.8.3 remesurée dans un arbre détaché. `pytest tests` → 167 passed. Aucune dépendance ajoutée, aucun modèle téléchargé.
+
 ### 2026-12-18 — Claude (0.8.3)
 - Reprise du travail de Codex. D068–D072. Référence 0.8.2 remesurée avant modification. `pytest tests` → 139 passed. Deux passages par extrait + scènes synthétiques, [[VALIDATION-0.8.3]]. Aucune dépendance ajoutée.
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.4 — 2026-12-18 — ordonnancement et interfaces
+- Diagnostic par témoin (`tools/diagnose_public.py`) : la starvation de l'OCR, pas la classification, était la cause principale des pertes de textes ordinaires.
+- Ordonnanceur persistant par région, lots OCR de 12 lignes, threads OpenCV limités (CPU environ 7,9 → 5,4 cœurs), association des régions par recouvrement, restitution des textes confirmés sur décor mouvant, mémoire d'interface corrigée et durcie, groupes graphiques (D073–D079).
+- Textes intacts : Roblox 3,7 → 11–14 %, Rob Run 14,8 → 26 %, séquence indépendante 5,4 → 74–78 %. Alias sur pseudo annoté de Roblox 3,75 → 7,2–9,0 i/s. Aucune fuite lisible. Régression : sorties expirées sur la séquence indépendante. Détails : [[VALIDATION-0.8.4]].
+- 28 tests de sécurité ciblés, README mis à jour.
+
 ## 0.8.3 — 2026-12-18 — qualité du flux protégé
 - Compensation des mouvements de caméra et du décor par flux optique dense (D068) : images neutres 50,9 → 12–14 % (Roblox) et 45,4 → 3–4 % (Rob Run), sans changer les seuils des garde-fous ni les critères d’évaluation.
 - Mémoire d’interface, consensus temporel des phrases d’instruction et restitution des pixels confirmés publics (D069–D071) : textes ordinaires intacts sur Rob Run 2,7 → 14 % de tous les témoins ; inchangé sur Roblox.

@@ -1,6 +1,6 @@
 """Conservative table completion and contextual public UI evidence."""
 import re
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 
 import cv2
 import numpy as np
@@ -116,4 +116,131 @@ class PublicEvidence:
                 self.memory.move_to_end(text)
             if len(self.memory) > 64:
                 self.memory.popitem(last=False)
+        return confirmed
+
+
+_WORDY = re.compile(r"[^\W\d_](?:[^\W\d_]|['’ .&-]){1,23}")
+_NAME_MARKS = re.compile(r"[\d_#@\[\]|~^]|[a-z][A-Z]")
+
+
+class GroupEvidence:
+    """Graphic groups instead of isolated words (v0.8.4, D077, experimental).
+
+    A horizontal row of >= 3 separately detected labels (a toolbar, tab bar or button
+    row) is public when every member, independently of any word list:
+    - was read >= ``reads`` times with the same text at the same place and unchanged
+      glyphs, over >= ``span_ms`` (evidence may come from different recognition jobs);
+    - is word-shaped (letters only, <= 3 words, no digit, separator or camelCase);
+    - shares the row's top line (+-35 % of h), height (0.6-1.6x) and ink colour, with
+      gaps of at most 8 heights between neighbours;
+    and the row holds >= 3 distinct texts. Vertical lists (scoreboards, player lists)
+    are never groups. A row of plain-word player names that never changes would pass:
+    the documented residual risk. Only digests and grey templates are kept (no text).
+    """
+
+    def __init__(self, reads=2, span_ms=1500, ttl_ms=6000, capacity=256):
+        self.reads, self.span_ms, self.ttl_ms, self.capacity = reads, span_ms, ttl_ms, capacity
+        self.members = OrderedDict()  # rect -> [first, last, n, digest, template, colour]
+        self.counts = Counter()
+
+    def clear(self):
+        self.members.clear()
+
+    @staticmethod
+    def _digest(text):
+        import hashlib
+        return hashlib.blake2b(" ".join(text.casefold().split()).encode(), digest_size=12).digest()
+
+    @staticmethod
+    def eligible(text):
+        t = " ".join(text.split())
+        return (len(t.split()) <= 3 and bool(_WORDY.fullmatch(t)) and not _NAME_MARKS.search(t))
+
+    def _find(self, r):
+        best, score = None, .7
+        for k in self.members:
+            inter = k.intersection(r).area
+            iou = inter / float(k.area + r.area - inter) if inter else 0.
+            if iou >= score:
+                best, score = k, iou
+        return best
+
+    def observe(self, frame, reads):
+        """reads: {index: (box, text, score)} of eligible fresh reads. Returns indices of
+        members of a confirmed row (only fresh reads can be confirmed)."""
+        from streamguard.live.ui_memory import ink_stable
+        pts = frame.pts_ms
+        gray = cv2.cvtColor(frame.image, cv2.COLOR_BGR2GRAY)
+        for k in [k for k, v in self.members.items() if pts - v[1] > self.ttl_ms]:
+            del self.members[k]
+        fresh = {}
+        for i, (box, text, score) in reads.items():
+            if score < .96:
+                self.counts["low_score"] += 1
+                continue
+            if not self.eligible(text):
+                self.counts["not_wordy"] += 1
+                continue
+            d = self._digest(text)
+            crop = gray[box.to_slices()]
+            ink = crop >= max(65, int(crop.max()) * .7) if crop.size else None
+            if ink is None or ink.sum() < 8:
+                self.counts["no_ink"] += 1
+                continue
+            colour = np.median(frame.image[box.to_slices()][ink], axis=0)
+            k = self._find(box)
+            m = self.members.get(k) if k is not None else None
+            self.counts["observed"] += 1
+            if m is not None and m[3] == d and m[1] == pts:
+                pass  # same job, already counted
+            elif (m is not None and m[3] == d and ink_stable(m[4], gray[k.to_slices()])
+                  and 0 < pts - m[1] <= self.ttl_ms):
+                m[1], m[2], m[5] = pts, m[2] + 1, colour
+                self.members.move_to_end(k)
+            else:
+                if m is None:
+                    self.counts["new"] += 1
+                elif m[3] != d:
+                    self.counts["reset_text"] += 1
+                elif not 0 < pts - m[1] <= self.ttl_ms:
+                    self.counts["reset_age"] += 1
+                else:
+                    self.counts["reset_ink"] += 1
+                if k is not None:
+                    del self.members[k]
+                self.members[box] = [pts, pts, 1, d, crop.copy(), colour]
+                k = box
+            fresh[i] = k
+        while len(self.members) > self.capacity:
+            self.members.popitem(last=False)
+        # Members currently supported: enough reads over time and glyphs unchanged now.
+        ready = {}
+        for k, m in self.members.items():
+            if m[2] >= self.reads and m[1] - m[0] >= self.span_ms and ink_stable(m[4], gray[k.to_slices()]):
+                ready[k] = m
+        confirmed = set()
+        self.counts["ready"] += len(ready)
+        for i, k in fresh.items():
+            if k not in ready:
+                self.counts["fresh_not_ready"] += 1
+                continue
+            # Descenders change a label's box height and bottom: compare the top line
+            # and the height loosely, plus the ink colour.
+            row = [q for q in ready if .6*k.h <= q.h <= 1.6*k.h and abs(q.y - k.y) <= .35*max(k.h, q.h)
+                   and np.all(np.abs(ready[q][5] - ready[k][5]) <= 48)]
+            row.sort(key=lambda q: q.x)
+            # Keep the contiguous run (gaps <= 8 heights) that contains k.
+            run, cur = [], []
+            unit = float(np.median([q.h for q in row])) if row else k.h
+            for q in row:
+                if cur and q.x - cur[-1].x2 > 8*unit:
+                    run.append(cur)
+                    cur = []
+                cur.append(q)
+            run.append(cur)
+            group = next((g for g in run if k in g), [])
+            if len(group) >= 3 and len({ready[q][3] for q in group}) >= 3:
+                confirmed.add(i)
+            else:
+                self.counts[f"row_{len(row)}_group_{len(group)}"] += 1
         return confirmed

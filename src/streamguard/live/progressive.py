@@ -15,7 +15,7 @@ from streamguard.classification.layout import scoreboard_names
 from streamguard.classification.rules import Category
 from streamguard.core.errors import OcrUnavailableError
 from streamguard.core.types import TextRegion
-from streamguard.live.layout_guard import PublicEvidence, legal_notice, missing_cells, presence_badge
+from streamguard.live.layout_guard import GroupEvidence, PublicEvidence, legal_notice, missing_cells, presence_badge
 from streamguard.live.coverage import Analysis, RegionState as R
 from streamguard.live.ui_memory import Consensus, UiMemory, instruction_like
 from streamguard.ocr.presence import PresenceDetector, stroke_proposals
@@ -101,6 +101,7 @@ class ProgressiveAnalyzer:
         self._scene = None
         self._ui = OrderedDict()
         self._public = PublicEvidence()
+        self._groups = GroupEvidence()
         self.ui_memory = UiMemory()
         self.consensus = Consensus()
         self._last_boxes = ()
@@ -146,6 +147,7 @@ class ProgressiveAnalyzer:
         if self._scene is not None and max(cv2.mean(cv2.absdiff(thumb, self._scene))) > 45:
             self._ui.clear()
             self._public.memory.clear()
+            self._groups.clear()
             self.ui_memory.clear()
             self.consensus.clear()
             self._tracks.clear()
@@ -338,6 +340,7 @@ class ProgressiveAnalyzer:
         self.counts["job_over_cap"] += max(0, len(order) - self.cap)
         read_count = 0
         evidence = {}
+        categories = {}
         start = time.monotonic()
 
         def update():
@@ -392,6 +395,7 @@ class ProgressiveAnalyzer:
                     region.text = text
                     seen[i] = region
                     c = self.protector.classifier.classify(region)
+                    categories[i] = c.category
                     if self.trace is not None:
                         self.__dict__.setdefault("_last_cat", {})[i] = (c.category.value, round(score, 2),
                                                                        instruction_like(text))
@@ -437,6 +441,12 @@ class ProgressiveAnalyzer:
                             if seen[i].id not in board and states[i] in (R.NON_SENSITIVE, R.UNCERTAIN)}
                 for i in self._public.check(entry.frame, eligible):
                     states[i] = R.CONFIRMED_UI
+                # v0.8.4 (D077): rows of labels accumulated over several jobs.
+                grouped = {i: value for i, value in eligible.items() if states[i] != R.CONFIRMED_UI
+                           and categories.get(i) in (Category.UNKNOWN, Category.NON_SENSITIVE)}
+                for i in self._groups.observe(entry.frame, grouped):
+                    states[i] = R.CONFIRMED_UI
+                    self.counts["group_ui"] += 1
                 if self.trace is not None and len(self.trace) < 200000:
                     for i in indices:
                         c = seen.get(i)

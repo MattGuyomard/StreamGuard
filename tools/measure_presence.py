@@ -13,8 +13,73 @@ from streamguard.ocr.rapidocr_backend import RapidOcrBackend
 from streamguard.ocr.presence import PresenceDetector, local_proposals, stroke_proposals
 
 
+_TEXTURE = None
+PANEL_PUBLIC = ("Map", "Party", "Craft", "Emotes", "Store")
+PANEL_HINT = "Reach the tower before sunset"
+
+
+def _ink_rect(img, text, org, scale, thick, colour):
+    # Local ROI only (the sequence must be generated faster than real time).
+    x0, y0 = max(0, org[0] - 8), max(0, org[1] - 48)
+    roi = img[y0:org[1] + 16, x0:org[0] + 640]
+    ink = np.zeros(roi.shape[:2], np.uint8)
+    cv2.putText(ink, text, (org[0] - x0, org[1] - y0), 0, scale, 255, thick, cv2.LINE_AA)
+    x, y, w, h = cv2.boundingRect((ink > 90).astype(np.uint8))
+    a = ink[..., None].astype(np.float32) / 255.
+    roi[:] = (np.asarray(colour, np.float32) * a + roi * (1 - a)).astype(np.uint8)
+    return Rect(x0 + x, y0 + y, w, h)
+
+
+_PANEL_CACHE = {}
+
+
+def panel_scene(i):
+    """Cached: the replay source and the audit both need frame ``i``."""
+    if i not in _PANEL_CACHE:
+        if len(_PANEL_CACHE) > 96:
+            _PANEL_CACHE.pop(next(iter(_PANEL_CACHE)))
+        img, private, public = _panel_scene(i)
+        img.setflags(write=False)
+        _PANEL_CACHE[i] = img, private, public
+    img, private, public = _PANEL_CACHE[i]
+    return img.copy(), private, public
+
+
+def _panel_scene(i):
+    """v0.8.4 independent sequence (not derived from the development clips): a dense,
+    contrasted texture panning 6 px per frame, a static toolbar of five labels and a
+    static hint (public), two moving name tags (one plain-word name), and a name that
+    flashes for two frames. Returns (image, private_rects, public_rects)."""
+    global _TEXTURE
+    if _TEXTURE is None:
+        rng = np.random.default_rng(84)
+        t = rng.integers(0, 256, (1200, 3400, 3), dtype=np.uint8)
+        _TEXTURE = cv2.GaussianBlur(t, (0, 0), 1.6)
+    x0 = (6 * i) % 1400
+    img = np.ascontiguousarray(_TEXTURE[60:1140, x0:x0 + 1920])
+    private, public = [], []
+    # Static HUD: darker bar with labels, a hint line at the top.
+    cv2.rectangle(img, (520, 1010), (1400, 1070), (30, 30, 30), cv2.FILLED)
+    for j, word in enumerate(PANEL_PUBLIC):
+        public.append(_ink_rect(img, word, (560 + 170*j, 1050), .8, 2, (235, 235, 235)))
+    cv2.rectangle(img, (700, 40), (1220, 90), (25, 25, 25), cv2.FILLED)
+    public.append(_ink_rect(img, PANEL_HINT, (720, 74), .8, 2, (240, 230, 200)))
+    # Moving name tags over the texture.
+    for j, name in enumerate(("@Nova31", "Kestrel")):
+        x = 300 + 500*j + int(160*np.sin(.11*i + j))
+        y = 420 + 160*j + (3*i) % 90
+        cv2.rectangle(img, (x-6, y-30), (x+170, y+10), (20, 20, 20), cv2.FILLED)
+        private.append(_ink_rect(img, name, (x, y), .9, 2, (255, 255, 255)))
+    if i % 23 in (11, 12):
+        private.append(_ink_rect(img, "Rowan77", (1500, 640), .9, 2, (255, 255, 255)))
+    return img, private, public
+
+
 def scene(i, kind):
     """Independent racing overlay or moving arena labels, text height from actual ink."""
+    if kind == "panel":
+        img, private, _ = panel_scene(i)
+        return img, private
     img = np.empty((1080, 1920, 3), np.uint8)
     cv2.rectangle(img, (0, 0), (1919, 1079), (55, 40, 35), cv2.FILLED)
     cv2.line(img, (900, 400), (500 + (i*19) % 400, 1080), (180, 130, 100), 12)

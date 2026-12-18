@@ -148,3 +148,17 @@ Rejeu CUDA 30 Hz, retard 650 ms, mêmes annotations que la 0.8.2 ; détail et co
 | Rob Run | 0.8.3 | 3–4 % | 17,9–19,1 | 12,9–13,3 | 13,6–14,5 % | 707–709/873–967 | 7,5–7,6 |
 
 Coût isolé de la compensation (1080p, un passage) : ~28 ms ; sous charge ~80–95 ms par image, absorbé par 3 processus de préparation.
+
+## 2026-12-18 — 0.8.4 : ordonnancement et interfaces
+Même session, même machine, référence `0a46eb6` dans un arbre détaché ; détail dans [[VALIDATION-0.8.4]].
+
+| Extrait | Version | Neutres | UI intacte | UI lisible | Pseudo annoté/s | Retard p50/p99 ms | Cœurs |
+|---|---|---|---|---|---:|---|---:|
+| Roblox | 0.8.3 | 13,6 % | 3,7 % | 3,9 % | 3,75 | 732/1076 | 7,9 |
+| Roblox | 0.8.4 | 11,8–12,7 % | 11,2–13,8 % | 17,8–21,9 % | 7,2–9,0 | 785–805/1090–1175 | 5,2–5,5 |
+| Rob Run | 0.8.3 | 2,9 % | 14,8 % | 14,8 % | 13,9 | 720/871 | 8,1 |
+| Rob Run | 0.8.4 | 2,7–4,0 % | 25,9 % | 40,0–40,6 % | 12,4–15,4 | 713–718/928–1052 | 5,4–5,5 |
+| Panel (indép.) | 0.8.3 | 0 % | 5,4 % | 5,4 % | — | 857/1104 | 7,8 |
+| Panel (indép.) | 0.8.4 | 12,7–17 % | 74–78 % | 74–78 % | — | 963–1123/1224–1250 | 4,5–4,6 |
+
+Reconnaissance isolée (CUDA, 1 034 lignes réelles) : 228 lignes/s en lot de 6, 264 en lot de 12, 325 en lot de 24. Compensation isolée : environ 36 ms par image avec 12 threads, 44 ms avec 1 thread.

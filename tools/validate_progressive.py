@@ -69,8 +69,21 @@ class Audit:
                 sl = box.to_slices()
                 self.count["truth"] += 1
                 self.count["unchanged"] += int(np.array_equal(f.image[sl], original[sl]))
-            ui = np.s_[85:120, 1415:1600]
-            self.count["score_changed"] += int(not np.array_equal(f.image[ui], original[ui]))
+            if self.kind == "panel":
+                from measure_presence import panel_scene
+                from visual_truth import legible, retained
+                _, private, public = panel_scene(f.frame_id)
+                for box in private:
+                    sl = box.to_slices()
+                    self.count["private_legible"] += int(bool(legible(original[sl], f.image[sl])))
+                for box in public:
+                    sl = box.pad(2).to_slices()
+                    self.count["ui_all"] += 1
+                    self.count["ui_preserved"] += int(retained(original[sl], f.image[sl]) == 1)
+                    self.count["ui_legible"] += int(bool(legible(original[sl], f.image[sl])))
+            else:
+                ui = np.s_[85:120, 1415:1600]
+                self.count["score_changed"] += int(not np.array_equal(f.image[ui], original[ui]))
         elif len(self.reference) < 6 and (not self.reference or f.frame_id-self.reference[-1].frame_id >= 20):
             self.reference.append(f)
 
@@ -130,7 +143,7 @@ def gpu_samples(stop, samples):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--video")
-    parser.add_argument("--scene", choices=["arena", "race"], default="arena")
+    parser.add_argument("--scene", choices=["arena", "race", "panel"], default="arena")
     parser.add_argument("--count", type=int, default=120)
     parser.add_argument("--fps", type=float, default=30)
     parser.add_argument("--delay", type=float, default=.65)
