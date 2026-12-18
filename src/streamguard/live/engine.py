@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import threading
 import time
 from collections import Counter, deque
@@ -12,8 +13,9 @@ from typing import Callable, Protocol
 import cv2
 import numpy as np
 
-from streamguard.live.coverage import Analysis, RegionState, State, decide, compose
+from streamguard.live.coverage import Analysis, RegionState, State, base, decide, compose, geometry_key, motion_key
 from streamguard.core.geometry import Rect
+from streamguard.core.profiling import PROFILER
 from streamguard.privacy.failsafe import safe_slate
 from streamguard.system.hardware import process_vram_bytes
 from streamguard.video.protector import _peak_working_set_mb
@@ -125,6 +127,14 @@ class LiveEngine:
         self._pending = None
         self._pending_lock = threading.Condition()
         self._taken_id = -1
+        # v0.8.3: frames wait `delay_s` anyway. Workers compose them as soon as both
+        # neighbouring analyses exist; the output loop reuses a result only when its
+        # decision is still identical, otherwise it composes again (same function).
+        self.prepare_workers = min(3, max(1, (os.cpu_count() or 4) // 4))
+        self._prepared: dict[int, tuple] = {}
+        self._claimed: set[int] = set()
+        self._plock = threading.Lock()
+        self._pready = threading.Condition(self._plock)
 
     # ------------------------------------------------------------------ control
     def stop(self) -> None:
@@ -288,6 +298,55 @@ class LiveEngine:
         except Exception as exc:
             self._fail("recognition", exc)
 
+    def _prepare_loop(self) -> None:
+        try:
+            while not self.stop_event.is_set():
+                with self._qlock:
+                    frames = list(self._queue)
+                head_id = frames[0].frame_id if frames else None
+                with self._plock:
+                    if head_id is not None:
+                        for k in [k for k in self._prepared if k < head_id]:
+                            del self._prepared[k]
+                        self._claimed = {k for k in self._claimed if k >= head_id}
+                job = None
+                for f in frames:
+                    with self._plock:
+                        if f.frame_id in self._claimed:
+                            continue
+                    with self._alock:
+                        decision = decide(f, tuple(self._analyses), self.max_gap_s)
+                    if decision.reason in ('no_past', 'no_future'):
+                        break  # later frames are not decidable either
+                    if decision.state is State.BLOCKED or decision.anchor.frame is f:
+                        continue  # nothing to precompute
+                    with self._plock:
+                        if f.frame_id in self._claimed:
+                            continue
+                        self._claimed.add(f.frame_id)
+                    job = (f, decision)
+                    break
+                if job is None:
+                    self.stop_event.wait(.003)
+                    continue
+                f, decision = job
+                events = Counter()
+                kept = []
+                with PROFILER.stage("live.prepare.motion"):
+                    result = base(f, decision, self.kind, events, out_motion=kept)
+                with self._plock:
+                    # Prepared outputs share the frame-queue budget (half of it at most).
+                    used = sum(p[1][1].nbytes for p in self._prepared.values() if p[1][1] is not None)
+                    size = result[1].nbytes if result[1] is not None else 0
+                    if len(self._prepared) < self.max_queue and used + size <= self.max_bytes // 2:
+                        self._prepared[f.frame_id] = (motion_key(f, decision), result, events,
+                                                      geometry_key(f, decision), kept[0] if kept else None)
+                    else:
+                        self.stats.events['prepare_budget'] += 1
+                    self._pready.notify_all()
+        except Exception as exc:  # noqa: BLE001
+            self._fail("prepare", exc)
+
     def _output_loop(self) -> None:
         slate = None
         try:
@@ -308,16 +367,46 @@ class LiveEngine:
                     if not self._queue or self._queue[0] is not head:
                         continue
                     self._queued -= self._queue.popleft().image.nbytes
+                PROFILER.add("live.output.late_at_pop", (self.clock() - t - self.delay_s) * 1000)
+                it0 = self.clock()
                 with self._alock:
+                    PROFILER.add("live.output.alock_wait", (self.clock() - it0) * 1000)
                     self._taken_id = head.frame_id
                     decision = decide(head, tuple(self._analyses), self.max_gap_s)
                     reason = decision.reason
                     pending = getattr(self, '_inference_id', None)
                     if reason in ('no_past', 'no_future') and pending is not None and pending >= head.frame_id:
                         reason = 'analysis_late'
-                events = Counter()
+                with self._plock:
+                    # A worker is already on this frame: wait for it rather than doing the
+                    # same work twice, never beyond the publication deadline.
+                    limit = t + self.max_age_s - .08
+                    w0 = self.clock()
+                    while (head.frame_id in self._claimed and head.frame_id not in self._prepared
+                           and not self.stop_event.is_set() and self.clock() < limit):
+                        self._pready.wait(min(.01, max(0., limit - self.clock())))
+                    PROFILER.add("live.output.wait_prepare", (self.clock() - w0) * 1000)
+                    pre = self._prepared.pop(head.frame_id, None)
+                    self._claimed.discard(head.frame_id)
                 placements = [] if hasattr(self.sink, 'record_placements') else None
-                state, out = compose(head, decision, self.kind, events, placements)
+                if (pre is not None and decision.state is not State.BLOCKED
+                        and pre[0] == motion_key(head, decision)):
+                    events = pre[2]
+                    events['prepared_hit'] += 1
+                    with PROFILER.stage("live.output.compose_prepared"):
+                        state, out = compose(head, decision, self.kind, events, placements, prepared=pre[1])
+                elif (pre is not None and pre[4] is not None and decision.state is not State.BLOCKED
+                        and pre[3] == geometry_key(head, decision)):
+                    # Recognition changed masks or public regions since: the motion
+                    # residual is still valid, only the painting is redone.
+                    events = pre[2]
+                    events['prepared_motion_hit'] += 1
+                    with PROFILER.stage("live.output.compose_motion"):
+                        state, out = compose(head, decision, self.kind, events, placements, motion_result=pre[4])
+                else:
+                    events = Counter()
+                    with PROFILER.stage("live.output.compose_inline"):
+                        state, out = compose(head, decision, self.kind, events, placements)
                 self.stats.events.update(events)
                 if out is None and not reason:
                     reason = 'motion_dense' if events['motion_dense'] else 'motion_cells'
@@ -343,8 +432,10 @@ class LiveEngine:
                         self.sink.record_state(state)
                     if placements is not None:
                         self.sink.record_placements(tuple(placements) if state == State.REPLACED else ())
-                    self.sink.write(output)
+                    with PROFILER.stage("live.output.sink_write"):
+                        self.sink.write(output)
                     self._last_id = head.frame_id
+                    PROFILER.add("live.output.iteration", (self.clock() - it0) * 1000)
                     self.stats.emitted += 1
                     self.stats.output_delay_ms.append((self.clock() - t) * 1000)
         except Exception as exc:
@@ -357,6 +448,8 @@ class LiveEngine:
                    threading.Thread(target=self._output_loop, name="sg-output", daemon=True)]
         if hasattr(self.detect, "refine"):
             threads.append(threading.Thread(target=self._recognition_loop, name="sg-recognition", daemon=True))
+        for i in range(self.prepare_workers):
+            threads.append(threading.Thread(target=self._prepare_loop, name=f"sg-prepare-{i}", daemon=True))
         for th in threads:
             th.start()
         try:
@@ -390,6 +483,8 @@ class LiveEngine:
                 th.join(timeout=.1)
             with self._alock:
                 self._analyses.clear()
+            with self._plock:
+                self._prepared.clear()
             with self._latest_lock:
                 self._latest = None
             self.stats.wall_s = self.clock() - t0

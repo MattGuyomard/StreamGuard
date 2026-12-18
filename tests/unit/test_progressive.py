@@ -194,13 +194,15 @@ def test_public_counter_requires_two_identical_analyses_and_expires():
     ocr = SimpleNamespace(device="cpu", recognize_lines=lambda crops: [("Score 800", .999)])
     analyzer = make(ocr)
     states = []
-    for i in (0, 10, 70):
+    for i in (0, 10, 70, 600):
         updates = []
         job = analyzer(frame(i))
         analyzer.refine(job, lambda a: updates.append(a) is None)
         result = updates[-1]
         states.append(decide(result.frame, (result,), .5).state)
-    assert states == [State.MASKED, State.CLEAR, State.MASKED]
+    # v0.8.3: a confirmed element stays public while its pixels are unchanged and its
+    # last confirming read is recent (UiMemory); after the TTL it needs two reads again.
+    assert states == [State.MASKED, State.CLEAR, State.CLEAR, State.MASKED]
     assert not analyzer._confirmed_ui(frame(71), BOX, "Score800", .999)
     assert not analyzer._confirmed_ui(frame(72), BOX, "Score 800", .7)
     changed = frame(73).image.copy()
@@ -220,3 +222,36 @@ def test_strokes_protect_small_label_crossing_diagonal_without_global_clearance(
     state, out = compose(f, decide(f, (entry,), .5), "hud")
     assert state == State.MASKED
     assert (out[93:100, 173:214] == OPAQUE_BGR).all()
+
+
+def test_ui_memory_never_restores_a_changed_element():
+    from streamguard.live.ui_memory import UiMemory
+    mem = UiMemory(ttl_ms=4000)
+    img = frame(0).image.copy()
+    img[BOX.y + 4:BOX.y + 10, BOX.x + 2:BOX.x + 40] = 255  # "glyphs"
+    mem.store(img, 0, BOX, "Score 800")
+    assert mem.valid(img, 1000, BOX)
+    other = img.copy()
+    other[BOX.y + 2:BOX.y + 14, BOX.x + 45:BOX.x + 65] = 255  # new glyphs appear
+    assert not mem.valid(other, 1100, BOX)
+    assert not mem.valid(img, 1200, BOX)  # invalidation is permanent
+    mem.store(img, 0, BOX, "Score 800")
+    assert not mem.valid(img, 4500, BOX)  # expired: a visual match never refreshes it
+
+
+def test_consensus_needs_three_reads_over_time_and_refuses_name_shaped_lines():
+    from streamguard.live.ui_memory import Consensus, instruction_like
+    assert instruction_like("Collect all the coins to open the gate")
+    assert not instruction_like("alice joined the game")
+    assert not instruction_like("Player_12 has the flag now")
+    assert not instruction_like("bob: hello there my friends")
+    assert not instruction_like("Open the gate")  # too short
+    c = Consensus()
+    img = frame(0).image.copy()
+    img[BOX.y + 4:BOX.y + 10, BOX.x + 2:BOX.x + 40] = 255
+    text = "Collect all the coins to open the gate"
+    assert not c.observe(img, 0, BOX, text)
+    assert not c.observe(img, 700, BOX, text)
+    assert not c.observe(img, 1400, BOX, text)  # three reads but < 1.5 s
+    assert c.observe(img, 1600, BOX, text)
+    assert not c.observe(img, 1700, BOX, "Collect all the keys to open the gate")  # changed text resets

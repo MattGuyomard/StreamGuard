@@ -149,3 +149,17 @@ Les budgets, l’arrêt, le contrôle des deux distances et les écrans de secou
 - La 0.8.1 gardait même les régions classées non sensibles opaques, sauf compteurs très contraints. Les seules lectures du lot prioritaire ne couvraient pas les commandes. Désormais, quelques places sont réservées aux bords d’interface. `PublicEvidence` exige deux lectures récentes à géométrie proche, des expressions structurées ou une barre d’au moins trois commandes distinctes. Les mots isolés ne suffisent pas. Une mention légale complète peut corriger une classification générique de message. Les décisions des deux analyses encadrantes et les pixels exacts des trois images doivent concorder pour conserver une zone publique intermédiaire. Les masques voisins restent prioritaires.
 - Le mode automatique traite les panneaux sur une fenêtre locale avec marge et regroupe les pixels modifiés en cellules de 24 px au maximum. Le test BGR intégral, le halo, les masques des deux analyses, les seuils de 65 %, les délais et les budgets restent actifs. Aucun remplissage du flux par répétition d’anciennes images.
 - Le banc reçoit les rectangles effectivement composés, sans accès à la surface brute par le consommateur. Les originaux nécessaires au contrôle sont décodés séparément après le rejeu. Voir [[VALIDATION-0.8.2]].
+
+## 0.8.3 — compensation de mouvement et mémoire d’interface
+```
+analyse (détection) ──► Analysis (régions, états ; mémoire d’interface appliquée)
+            │                         ▲
+            ▼                         │ reconnaissance : lectures, consensus, UiMemory
+ file d’images ──► préparation ×3 : decide → motion (flux DIS, résidu, transport) → base
+                                  │ clé de géométrie / clé complète
+                                  ▼
+ sortie à échéance : decide → réutilise base ou motion si clé identique → plaques → publication
+```
+- `live/motion.py` : alignement dense, comparaison en place (tolérance 6) et le long du flux (extrêmes 2×2, tolérance 12), correction d’éclairage en second passage, transport des régions.
+- `live/ui_memory.py` : `UiMemory` (régions publiques confirmées, invalidation par glyphes) et `Consensus` (phrases d’instruction).
+- `coverage.motion` / `coverage.base` / `coverage.compose` : résidu, pixels protégés, plaques. Voir [[VALIDATION-0.8.3]].

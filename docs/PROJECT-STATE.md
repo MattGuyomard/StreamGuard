@@ -1,13 +1,16 @@
 # État du projet
 
-- Phase 3 expérimentale, version 0.8.2, branche `codex/streamguard-v0.8`. Référence 0.8.1 au commit `bc343a1`.
-- [[VALIDATION-0.8.2]] mesure les expositions par témoins visuels indépendants et distingue les plaques placées sur des noms annotés. Six images avec exposition intacte sur A en 0.8.1, aucune détectée sur les zones contrôlées des deux passages finaux 0.8.2. Les portions non annotées restent inconnues.
-- Validation du direct refusée. Le mouvement neutralise encore environ la moitié du flux et la majorité des témoins publics disparaît. Voir [[HANDOFF]].
+- Phase 3 expérimentale, version 0.8.3, branche `codex/streamguard-v0.8`. Références : 0.8.2 `b470437`, 0.8.1 `bc343a1`.
+- [[VALIDATION-0.8.3]] : compensation de mouvement, mémoire d’interface. Neutres 12–14 % (Roblox) et 3–4 % (Rob Run), aucune exposition intacte sur les zones annotées. Textes ordinaires : progrès sur Rob Run seulement. Roblox reste sous 5 i/s d’alias sur pseudo annoté.
+- Validation du direct refusée. Voir [[HANDOFF]].
 
 ## Obsidian Sync
 Désactivé par l'utilisateur le 2026-12-17 (`docs/.obsidian/core-plugins.json` : `"sync": false`, vérifié).
 
 ## Journal
+### 2026-12-18 — Claude (0.8.3)
+- Reprise du travail de Codex. D068–D072. Référence 0.8.2 remesurée avant modification. `pytest tests` → 139 passed. Deux passages par extrait + scènes synthétiques, [[VALIDATION-0.8.3]]. Aucune dépendance ajoutée.
+
 ### 2026-12-18 — Codex (0.8.2)
 - 134 tests réussis en 129,61 s. D064–D067. Annotations, motifs des écrans neutres, détection des cellules manquantes, confirmation contextuelle de l’interface et suivi local des panneaux. Aucun changement de dépendance.
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.3 — 2026-12-18 — qualité du flux protégé
+- Compensation des mouvements de caméra et du décor par flux optique dense (D068) : images neutres 50,9 → 12–14 % (Roblox) et 45,4 → 3–4 % (Rob Run), sans changer les seuils des garde-fous ni les critères d’évaluation.
+- Mémoire d’interface, consensus temporel des phrases d’instruction et restitution des pixels confirmés publics (D069–D071) : textes ordinaires intacts sur Rob Run 2,7 → 14 % de tous les témoins ; inchangé sur Roblox.
+- Préparation anticipée pendant le délai de sortie (D072). Alias sur pseudo annoté : 1,9 → 2,6–3,0 i/s (Roblox), 8,5 → 12,9–13,3 i/s (Rob Run). Aucune exposition intacte. Coût CPU +2 à 3 cœurs. Détails : [[VALIDATION-0.8.3]].
+- 3 tests de la 0.8.2 adaptés à la tolérance de compression (changements au-dessus du seuil, intention conservée), 5 nouveaux tests (mouvement, mémoire, consensus). 139 tests.
+
 ## 0.8.2 — 2026-12-18 — fiabilité expérimentale
 - Causes de blocage par image, événements locaux et trace bornée. Suivi des panneaux limité à leur voisinage.
 - Masquage des cellules de tableau manquantes, indicateur de statut, confirmation de commandes et de barres d’actions répétées.

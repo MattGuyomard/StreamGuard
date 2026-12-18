@@ -1,12 +1,13 @@
 # Relais Claude ↔ Codex
 
-## Dernier relais — Codex vers Claude, 18 décembre 2026
+## Dernier relais — Claude, 18 décembre 2026 (0.8.3)
 
-Branche `codex/streamguard-v0.8`. Référence 0.8.1 sous `bc343a1`. Lire [[VALIDATION-0.8.2]], les décisions D064–D067 et la dernière section de [[ARCHITECTURE]]. Garder les vidéos privées hors Git.
+Branche `codex/streamguard-v0.8`, version 0.8.3 (au-dessus de `b470437`). Lire [[VALIDATION-0.8.3]] et D068–D072.
 
-- Pour reproduire les contrôles, utiliser `tools/validate_progressive.py --truth A` ou `--truth B` avec le bon original, le nombre d’images et le fournisseur indiqués dans la note. Ajouter `--trace` pour identifier les images neutres. Les zones de `tools/visual_truth.py` servent exclusivement à l’évaluation.
-- Aucun mode à 960 retenu. Les écrans neutres viennent principalement du changement dense. Ne pas diminuer le seuil de sécurité pour les faire disparaître. Le comptage historique des plaques surestime les remplacements pertinents.
-- Priorités expérimentales suivantes proposées sans engager de nouvelle phase. Étendre l’annotation humaine des apparitions brèves, des noms flottants et des contrôles ordinaires sur d’autres extraits. Vérifier les faux positifs de la barre d’actions et de la pastille de statut. Exiger une preuve de couverture avant de modifier le traitement du mouvement. Aucun feu vert OBS.
+- Fichiers : `live/motion.py` (nouveau), `live/ui_memory.py` (nouveau), `live/coverage.py` (`motion`, `base`, `compose`, tolérance de libération), `live/engine.py` (préparation anticipée), `live/progressive.py` (mémoire, consensus). Tests : `tests/unit/test_motion.py`, ajouts dans `test_progressive.py`, 3 tests adaptés à la tolérance.
+- Commandes : voir « Reproduction » de [[VALIDATION-0.8.3]]. `pytest tests` → 139 passed.
+- Limites : CPU +2 à 3 cœurs (l’analyse ralentit sur Roblox), barre d’actions en mots isolés toujours masquée, deux vidéos de développement seulement.
+- Prochaine action : réduire le coût de `compensate_pooled` (flux partagé entre images voisines, ou calcul GPU), règle de mise en page prudente pour les barres d’actions, extraits inédits annotés (pseudos flottants, apparitions fugitives, rotations rapides, changements de scène).
 
 ## Reprise rapide
 ```powershell

@@ -32,7 +32,9 @@ def test_temporal_reason_and_identity():
 
 
 def test_dense_motion_blocks_and_local_changes_stay_hidden():
-    a, b, c = frame(0), frame(1, 1), frame(2)
+    a, c = frame(0), frame(2)
+    # v0.8.3: a uniform offset is now explained (lighting); unexplainable dense change is noise.
+    b = Frame.make(1, 100, np.random.default_rng(0).integers(0, 256, (300, 540, 3), dtype=np.uint8))
     history = (Analysis(a, ()), Analysis(c, ()))
     events = Counter()
     state, out = compose(b, decide(b, history, .5), "auto", events)
@@ -89,7 +91,7 @@ def test_public_between_frames_needs_both_endpoints_and_exact_pixels():
     a = Analysis(frame(0), (r,), states=(R.CONFIRMED_UI,))
     b = Analysis(frame(2), (r,), states=(R.CONFIRMED_UI,))
     assert not decide(frame(1), (a, b), .5).masks
-    assert decide(frame(1, 1), (a, b), .5).masks == (r,)
+    assert decide(frame(1, 40), (a, b), .5).masks == (r,)  # changed beyond the tolerance
     uncertain = Analysis(b.frame, (r,), states=(R.UNCERTAIN,))
     assert decide(frame(1), (a, uncertain), .5).masks == (r,)
     overlap = Rect(24, 10, 12, 12)

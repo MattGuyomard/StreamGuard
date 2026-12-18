@@ -136,3 +136,15 @@ Protocole, commandes, essais écartés, consommation et contrôles dans [[VALIDA
 ## 2026-12-18 — 0.8.2, fiabilité
 
 [[VALIDATION-0.8.2]] compare la référence `bc343a1` et deux passages CUDA avec les mêmes témoins visuels. Écrans neutres de 50,9 à 52,7 % sur A et de 43,8 à 48,0 % sur B. Les débits sur pseudos annotés sont de 2,23 à 2,87 et de 7,69 à 7,70 images/s. Le nombre d’alias quelconques reste plus élevé. Voir les limites de l’échantillon avant toute interprétation.
+
+## 2026-12-18 — 0.8.3 : qualité du flux protégé
+Rejeu CUDA 30 Hz, retard 650 ms, mêmes annotations que la 0.8.2 ; détail et colonnes dans [[VALIDATION-0.8.3]].
+
+| Extrait | Version | Neutres | Alias/s | Pseudo annoté/s | UI intacte (tous témoins) | Retard p50/p99 ms | Cœurs |
+|---|---|---|---:|---:|---|---|---:|
+| Roblox | 0.8.2 | 50,9 % | 7,5 | 1,9 | 4,9 % | 710/916 | 5,2 |
+| Roblox | 0.8.3 | 12–14 % | 12,7–13,5 | 2,6–3,0 | 3,1–4,9 % | 692–696/976–1008 | 7,1–7,2 |
+| Rob Run | 0.8.2 | 45,4 % | 12,5 | 8,5 | 2,7 % | 678/768 | 5,4 |
+| Rob Run | 0.8.3 | 3–4 % | 17,9–19,1 | 12,9–13,3 | 13,6–14,5 % | 707–709/873–967 | 7,5–7,6 |
+
+Coût isolé de la compensation (1080p, un passage) : ~28 ms ; sous charge ~80–95 ms par image, absorbé par 3 processus de préparation.

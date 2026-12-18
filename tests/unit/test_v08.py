@@ -41,13 +41,17 @@ def test_both_distances_required(left, right):
 def test_transient_equal_luminance_and_atomic_empty():
     a, b = Analysis(frame(0, 0), ()), Analysis(frame(2, 200), ())
     img = a.frame.image.copy()
-    img[20:23, 40:52, 0] = 1
+    img[20:23, 40:52, 0] = 40  # colour-only change above the compression tolerance (v0.8.3)
     f = frame(1, 100, img)
     assert decide(f, (a,), 1).state == State.BLOCKED
     state, out = compose(f, decide(f, (a, b), 1), "hud")
     assert state == State.MASKED and (out[20:23, 40:52] == OPAQUE_BGR).all()
     assert not out[5, 5].any()
     assert decide(a.frame, (a,), 1).state == State.CLEAR
+    noise = a.frame.image.copy()
+    noise[20:23, 40:52, 0] = 4  # below the tolerance: compression noise, not a label
+    quiet = frame(1, 100, noise)
+    assert compose(quiet, decide(quiet, (a, b), 1), "hud")[0] == State.CLEAR
 
 
 def test_stop_preempts_backlog_and_slow_worker():

@@ -17,6 +17,7 @@ from streamguard.core.errors import OcrUnavailableError
 from streamguard.core.types import TextRegion
 from streamguard.live.layout_guard import PublicEvidence, legal_notice, missing_cells, presence_badge
 from streamguard.live.coverage import Analysis, RegionState as R
+from streamguard.live.ui_memory import Consensus, UiMemory, instruction_like
 from streamguard.ocr.presence import PresenceDetector, stroke_proposals
 from streamguard.render.text_renderer import RenderError
 from streamguard.video.tracker import TemplateTracker, Track, to_gray
@@ -38,6 +39,8 @@ class ProgressiveAnalyzer:
         self._scene = None
         self._ui = OrderedDict()
         self._public = PublicEvidence()
+        self.ui_memory = UiMemory()
+        self.consensus = Consensus()
         self._last_boxes = ()
 
     def __call__(self, frame):
@@ -60,8 +63,13 @@ class ProgressiveAnalyzer:
             boxes += additions
         self.counts['new_or_moved'] += len(set(boxes).difference(self._last_boxes))
         self._last_boxes = boxes
+        # v0.8.3: remembered public interface is released at detection time, without
+        # waiting for (or depending on) a recognition slot. See UiMemory for the checks.
+        states = tuple(R.CONFIRMED_UI if self.ui_memory.valid(frame.image, frame.pts_ms, b) else R.DETECTED
+                       for b in boxes)
+        self.counts["ui_memory_detect"] += sum(s is R.CONFIRMED_UI for s in states)
         # No usable global evidence. In particular, do not release an empty OCR result.
-        return Analysis(frame, boxes, states=(R.DETECTED,)*len(boxes), complete=bool(boxes))
+        return Analysis(frame, boxes, states=states, complete=bool(boxes))
 
     def _carry(self, entry):
         """Revalidate against original verified crops. Never refresh age from a prediction."""
@@ -70,6 +78,8 @@ class ProgressiveAnalyzer:
         if self._scene is not None and max(cv2.mean(cv2.absdiff(thumb, self._scene))) > 45:
             self._ui.clear()
             self._public.memory.clear()
+            self.ui_memory.clear()
+            self.consensus.clear()
             self._tracks.clear()
             self._previous.clear()
         self._scene = thumb
@@ -214,7 +224,15 @@ class ProgressiveAnalyzer:
         for i, tile in carried.items():
             states[i] = R.READY
             tiles.append((boxes[i], tile))
+        remembered = set()
+        for i, r in enumerate(boxes):
+            if i not in carried and self.ui_memory.valid(entry.frame.image, entry.frame.pts_ms, r):
+                states[i] = R.CONFIRMED_UI
+                remembered.add(i)
+        self.counts["ui_memory"] += len(remembered)
+        # Remembered public text is re-read last, only to refresh or contradict it.
         order = [i for i in self._priority(boxes, self._previous) if i not in carried]
+        order = [i for i in order if i not in remembered] + [i for i in order if i in remembered]
         # Reserve a few recognition slots for toolbar groups and long notices.
         # Keep new/uncertain candidates first. Never remove unvisited masks.
         h = entry.frame.size[1]
@@ -231,7 +249,7 @@ class ProgressiveAnalyzer:
             return publish(replace(entry, states=tuple(states), tiles=tuple(tiles)))
 
         try:
-            if carried and not update():
+            if (carried or remembered) and not update():
                 return
             for offset in range(0, min(len(order), 18), self.batch):
                 if offset and time.monotonic() - start > .115:
@@ -248,6 +266,7 @@ class ProgressiveAnalyzer:
                     r = boxes[i]
                     if not text or score < .9:
                         states[i] = R.UNCERTAIN
+                        self.ui_memory.forget(r)
                         continue
                     region = TextRegion.manual(r)
                     region.text = text
@@ -259,6 +278,17 @@ class ProgressiveAnalyzer:
                     if (c.category in (Category.NON_SENSITIVE, Category.UNKNOWN)
                             and self._confirmed_ui(entry.frame, r, text, score)):
                         states[i] = R.CONFIRMED_UI
+                    elif (i in remembered and c.category in (Category.NON_SENSITIVE, Category.UNKNOWN)
+                          and score >= .96 and self.ui_memory.agrees(r, text)):
+                        states[i] = R.CONFIRMED_UI  # same text re-read: a real confirmation
+                        self.ui_memory.store(entry.frame.image, entry.frame.pts_ms, r, text)
+                    elif (c.category in (Category.MESSAGE, Category.UNKNOWN, Category.NON_SENSITIVE)
+                          and score >= .96 and instruction_like(text)
+                          and self.consensus.observe(entry.frame.image, entry.frame.pts_ms, r, text)):
+                        # v0.8.3 temporal consensus (D069): same sentence, same place,
+                        # same pixels, 3 reads over >= 1 s. Scoreboard rows excluded below.
+                        states[i] = R.CONFIRMED_UI
+                        self.counts["consensus_ui"] += 1
                     elif c.category == Category.NON_SENSITIVE:
                         # Even a plausible quantity may be a numeric name. Do not unmask.
                         states[i] = R.NON_SENSITIVE
@@ -272,10 +302,17 @@ class ProgressiveAnalyzer:
                 for i, region in seen.items():
                     if region.id in board and states[i] != R.READY:
                         states[i] = R.SENSITIVE
+                        self.consensus.forget(boxes[i])
                 eligible = {i: value for i, value in evidence.items()
                             if seen[i].id not in board and states[i] in (R.NON_SENSITIVE, R.UNCERTAIN)}
                 for i in self._public.check(entry.frame, eligible):
                     states[i] = R.CONFIRMED_UI
+                for i, region in seen.items():
+                    if states[i] == R.CONFIRMED_UI:
+                        if region.id not in board:
+                            self.ui_memory.store(entry.frame.image, entry.frame.pts_ms, boxes[i], region.text)
+                    else:
+                        self.ui_memory.forget(boxes[i])  # contradicted by a fresh read
                 if not update():
                     return
                 for i in list(seen):
