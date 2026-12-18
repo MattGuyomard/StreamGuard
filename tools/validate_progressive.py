@@ -43,7 +43,15 @@ class Audit:
     def record_state(self, state):
         self.state = state
 
+    visual = None
+    placements = ()
+
+    def record_placements(self, placements):
+        self.placements = placements
+
     def write(self, f):
+        if self.visual is not None:
+            self.visual.record(f, self.state.value, self.placements)
         if not hasattr(self, "state") or self.state == State.BLOCKED:
             return
         self.count[self.state.value] += 1
@@ -127,6 +135,8 @@ def main():
     parser.add_argument("--fps", type=float, default=30)
     parser.add_argument("--delay", type=float, default=.65)
     parser.add_argument("--provider", default="DmlExecutionProvider")
+    parser.add_argument("--trace", action="store_true", help="print bounded frame IDs and slate causes")
+    parser.add_argument("--truth", choices=["A", "B"])
     parser.add_argument("--audit", action="store_true")
     parser.add_argument("--cpu-lines", action="store_true")
     parser.add_argument("--batch", type=int)
@@ -147,6 +157,11 @@ def main():
     analyzer = ProgressiveAnalyzer(VideoProtector(pipe), detector=detector, batch=args.batch)
     source = Source(args.video, args.count, False) if args.video else Fixture(args.scene, args.count)
     sink = Audit(None if args.video else args.scene)
+    if args.truth:
+        from visual_truth import VisualAudit
+        if not args.video or not args.video.endswith({"A": "011940.mp4", "B": "181229.mp4"}[args.truth]):
+            parser.error("annotation source mismatch")
+        sink.visual = VisualAudit(args.truth)
     engine = LiveEngine(analyzer, source, sink, kind="auto", capture_fps=args.fps, delay_s=args.delay, max_gap_s=.5)
     stop, gpu = threading.Event(), []
     monitor = threading.Thread(target=gpu_samples, args=(stop, gpu), daemon=True)
@@ -158,6 +173,8 @@ def main():
         stop.set()
     wall = st.wall_s
     print(st.summary(), flush=True)
+    if args.trace:
+        print("slate_trace", list(st.trace), flush=True)
     print("cores", round((time.process_time()-start)/wall, 2), "peak RAM MB", _peak_working_set_mb(),
           "GPU device %", round(float(np.mean(gpu)), 1) if gpu else None, "samples", len(gpu),
           "frames", st.captured, st.emitted, "unique", len(sink.seen), "states", dict(sink.count),
@@ -168,6 +185,9 @@ def main():
     monitor.join(1)
     if args.video and args.audit and not st.errors:
         audit_reference(args.video, sink.reference, pipe)
+    if sink.visual:
+        results = sink.visual.check(args.video)
+        print("visual", results, "annotated alias fps", round(results["matched_frames"]/wall, 2) if "matched_frames" in results else None, flush=True)
     return int(bool(st.errors))
 
 

@@ -5,7 +5,7 @@ import logging
 import math
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field, replace
 from typing import Callable, Protocol
 
@@ -34,6 +34,15 @@ class LiveSink(Protocol):
 
 @dataclass
 class LiveStats:
+    reasons: Counter = field(default_factory=Counter)
+    events: Counter = field(default_factory=Counter)
+    trace: deque = field(default_factory=lambda: deque(maxlen=4096))
+
+    def block(self, fid, reason):
+        self.reasons[reason] += 1
+        self.trace.append((fid, reason))
+        self.slate_frames += 1
+
     captured: int = 0
     dropped_queue_full: int = 0
     analysed: int = 0
@@ -57,6 +66,7 @@ class LiveStats:
 
         w = self.wall_s or 1e-9
         return {
+            "slate_reasons": dict(self.reasons), "local_events": dict(self.events),
             "wall_s": round(self.wall_s, 2), "capture_fps": round(self.captured / w, 2),
             "output_fps": round(self.emitted / w, 2), "analysis_fps": round(self.analysed / w, 2),
             "dropped_queue_full": self.dropped_queue_full, "slate_frames": self.slate_frames,
@@ -128,13 +138,14 @@ class LiveEngine:
         try:
             if hasattr(self.sink, "neutralize"):
                 # Interruptible sinks must latch closed and cancel any in-flight publication.
+                self.stats.events['sink_neutralized'] += 1
                 self.sink.neutralize()
             elif self._last_size:
                 # Legacy synchronous file sinks must finish an in-flight write first.
                 with self._publish:
                     self.sink.write(Frame.make(self._last_id + 1, self.clock()*1000, safe_slate(self._last_size)))
                     self.stats.emitted += 1
-                    self.stats.slate_frames += 1
+                    self.stats.block(self._last_id + 1, getattr(self, '_stop_reason', 'shutdown'))
         except Exception as exc:
             self.stats.errors.append("neutralize: " + type(exc).__name__)
         with self._pending_lock:
@@ -144,6 +155,10 @@ class LiveEngine:
             self._latest_lock.notify_all()
 
     def _fail(self, where: str, exc: BaseException) -> None:
+        from streamguard.core.errors import OcrUnavailableError
+        self._stop_reason = ("resource_budget" if isinstance(exc, MemoryError) else
+                             "ocr_failure" if isinstance(exc, OcrUnavailableError) else where + "_failure")
+        self.stats.events[self._stop_reason] += 1
         self.stats.errors.append(f"{where}: {exc.__class__.__name__}")
         log.error("live engine %s failed (%s): stopping", where, exc.__class__.__name__)
         self.stop()
@@ -177,6 +192,7 @@ class LiveEngine:
                         while (len(self._queue) >= self.max_queue or self._queued + f.image.nbytes > self.max_bytes):
                             self._queued -= self._queue.popleft().image.nbytes
                             self.stats.dropped_queue_full += 1
+                            self.stats.events['queue_overflow'] += 1
                         self._queue.append(f)
                         self._queued += f.image.nbytes
                         self.stats.peak_queue_bytes = max(self.stats.peak_queue_bytes, self._queued)
@@ -200,6 +216,7 @@ class LiveEngine:
                     break
                 last_id = f.frame_id
                 t0 = self.clock()
+                self._inference_id = last_id
                 result = self.detect(f)
                 entry = result if isinstance(result, Analysis) else Analysis(f, tuple(result))
                 if entry.frame is not f:
@@ -209,11 +226,12 @@ class LiveEngine:
                 t1 = self.clock()
                 with self._alock:
                     if len(entry.rects) > 4096:
-                        raise ValueError("region budget exceeded")
+                        raise MemoryError("region budget exceeded")
                     if entry.states:
                         entry = replace(entry, states=tuple(RegionState.PROVISIONAL if s is RegionState.DETECTED
                                                             else s for s in entry.states))
                     self._analyses.append(entry)
+                    self._inference_id = None
                     while self._analyses and (
                         f.pts_ms - self._analyses[0].frame.pts_ms > 1000 * (self.max_age_s + self.max_gap_s)
                         or sum(a.frame.image.nbytes + sum(tile.nbytes for _, tile in a.tiles)
@@ -293,26 +311,38 @@ class LiveEngine:
                 with self._alock:
                     self._taken_id = head.frame_id
                     decision = decide(head, tuple(self._analyses), self.max_gap_s)
-                state, out = compose(head, decision, self.kind)
+                    reason = decision.reason
+                    pending = getattr(self, '_inference_id', None)
+                    if reason in ('no_past', 'no_future') and pending is not None and pending >= head.frame_id:
+                        reason = 'analysis_late'
+                events = Counter()
+                placements = [] if hasattr(self.sink, 'record_placements') else None
+                state, out = compose(head, decision, self.kind, events, placements)
+                self.stats.events.update(events)
+                if out is None and not reason:
+                    reason = 'motion_dense' if events['motion_dense'] else 'motion_cells'
                 with self._publish:
                     if self.stop_event.is_set():
                         return
                     if self.clock() - t > self.max_age_s:
                         self.stats.expired += 1
+                        reason = 'output_expired'
                         out = None
                     if out is None:
-                        self.stats.motion_blanked += int(state is State.BLOCKED and decision.anchor is not None)
+                        self.stats.motion_blanked += int(reason in ('motion_dense', 'motion_cells'))
                         state = State.BLOCKED
                         if slate is None:
                             slate = safe_slate(head.size)
                         out = slate
-                        self.stats.slate_frames += 1
+                        self.stats.block(head.frame_id, reason)
                     else:
                         self.stats.replaced += int(state is State.REPLACED)
                         self.stats.masked_regions += len(decision.masks)
                     output = Frame.make(head.frame_id, head.pts_ms, out)
                     if hasattr(self.sink, "record_state"):
                         self.sink.record_state(state)
+                    if placements is not None:
+                        self.sink.record_placements(tuple(placements) if state == State.REPLACED else ())
                     self.sink.write(output)
                     self._last_id = head.frame_id
                     self.stats.emitted += 1

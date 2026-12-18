@@ -23,3 +23,7 @@ Ne pas lancer les phases suivantes en parallèle avant d'avoir validé le moteur
 ## Révision du 18 décembre — v0.8.1
 
 La détection publie maintenant les protections sans attendre la reconnaissance. [[VALIDATION-0.8.1]] distingue les images avec alias vérifié par OCR et les véritables informations sensibles. Le palier de débit brut avec alias a été franchi sur les deux extraits avec CUDA, y compris après ajout de la détection morphologique complémentaire, sans certification de la qualité. Avant tout objectif de 15 Hz, annoter des régions sensibles et des témoins d’interface sur chaque jeu, réduire les occultations injustifiées et vérifier les transitions de caméra. Préserver la protection des textes fugaces et le blocage si la couverture est inconnue.
+
+## Révision du 18 décembre — v0.8.2
+
+Première mesure indépendante sur les zones annotées de deux extraits dans [[VALIDATION-0.8.2]]. Le critère de 20 % de neutres et la préservation des textes ordinaires restent en échec. Poursuivre la fiabilité et l’évaluation de la couverture locale avant d’augmenter la fréquence cible.

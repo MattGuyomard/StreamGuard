@@ -1,13 +1,16 @@
 # État du projet
 
-- Phase 3 expérimentale, version 0.8.1 locale, branche `codex/streamguard-v0.8`. Référence 0.8.0 au commit `8baba57`.
-- [[VALIDATION-0.8.1]] donne 6,42 et 8,85 images distinctes/s avec alias sur deux rejeux CUDA sans profil. Les écrans neutres représentent encore 59,1 % et 50,1 % des sorties. L’interface ordinaire est trop souvent masquée. Aucune validation pour le direct.
-- [[HANDOFF]] décrit la suite. Exiger une vérité terrain indépendante et mesurer les erreurs avant de modifier le garde-fou de mouvement. Dépendances inchangées.
+- Phase 3 expérimentale, version 0.8.2, branche `codex/streamguard-v0.8`. Référence 0.8.1 au commit `bc343a1`.
+- [[VALIDATION-0.8.2]] mesure les expositions par témoins visuels indépendants et distingue les plaques placées sur des noms annotés. Six images avec exposition intacte sur A en 0.8.1, aucune détectée sur les zones contrôlées des deux passages finaux 0.8.2. Les portions non annotées restent inconnues.
+- Validation du direct refusée. Le mouvement neutralise encore environ la moitié du flux et la majorité des témoins publics disparaît. Voir [[HANDOFF]].
 
 ## Obsidian Sync
 Désactivé par l'utilisateur le 2026-12-17 (`docs/.obsidian/core-plugins.json` : `"sync": false`, vérifié).
 
 ## Journal
+### 2026-12-18 — Codex (0.8.2)
+- 134 tests réussis en 129,61 s. D064–D067. Annotations, motifs des écrans neutres, détection des cellules manquantes, confirmation contextuelle de l’interface et suivi local des panneaux. Aucun changement de dépendance.
+
 ### 2026-12-18 — Codex (0.8.1)
 - 123 tests réussis en 121,69 s. D059 à D063. PP-OCRv6 indépendant, reconnaissance asynchrone, suivi et masquage complémentaire. [[VALIDATION-0.8.1]] contient le protocole et les réserves.
 

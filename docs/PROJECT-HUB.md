@@ -3,8 +3,8 @@ tags: [streamguard, hub]
 ---
 # StreamGuard — Project Hub
 
-> [!info] Phase 3 — prototype direct v0.8.1
-> [[VALIDATION-0.8.1]] · [[PROJECT-STATE]] · [[HANDOFF]]. Détection et reconnaissance séparées. Validation du direct refusée, occultation excessive et couverture incomplètement évaluée.
+> [!info] Phase 3 — prototype direct v0.8.2
+> [[VALIDATION-0.8.2]] · [[PROJECT-STATE]] · [[HANDOFF]]. Contrôle visuel indépendant sur deux extraits. Protection en mouvement et conservation de l’interface encore insuffisantes pour le direct.
 
 ## Navigation
 - [[PROJECT-STATE]] — état et prochain travail

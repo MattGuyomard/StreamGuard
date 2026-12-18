@@ -76,5 +76,9 @@
 | D061 | Sérialiser les appels GPU DirectML, lots par fournisseur | Expérimental | Échec ONNX observé en parallèle. Individuel DirectML, six CUDA, trois CPU sur cette machine. |
 | D062 | Réemploi court de plaques synthétiques avec confirmation locale | Expérimental | Hausse des images avec alias. Risques de confusion d’identité et d’occultation excessive, voir [[VALIDATION-0.8.1]]. |
 | D063 | Ajouter les traits fins contrastés aux boîtes PP-OCRv6 | Expérimental | Un pseudo intact observé dans l’arène. Les contours Sobel fusionnent avec les lignes du décor. Les propositions morphologiques complètent les masques sans autoriser une sortie seules. |
+| D064 | Motif principal par écran neutre et compteurs locaux séparés | Adopté | Distinguer une perte en file, une erreur locale et une image réellement publiée neutre. |
+| D065 | Conserver le plein cadre et masquer les cellules manquantes | Adopté | [[VALIDATION-0.8.2]]. Les versions rapides à 960 manquent des petits noms. La ligne courte a fui en 0.8.1. |
+| D066 | Confirmation contextuelle et temporelle de l’interface | Expérimental | Des commandes et des titres répétés peuvent être publics. Une hésitation, un changement ou une boîte concurrente conserve les masques. |
+| D067 | Mesurer les traits restants et le placement des plaques indépendamment de l’OCR | Adopté | Un résultat OCR vide ne garantit aucune confidentialité. Les observations sont limitées aux zones annotées. |
 
 Pour toute nouvelle décision : date, contexte, options, choix, conséquences, preuves, statut. Les choix proposés peuvent évoluer après mesure.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 — 2026-12-18 — fiabilité expérimentale
+- Causes de blocage par image, événements locaux et trace bornée. Suivi des panneaux limité à leur voisinage.
+- Masquage des cellules de tableau manquantes, indicateur de statut, confirmation de commandes et de barres d’actions répétées.
+- Annotations visuelles indépendantes des prédictions, comparaison de huit stratégies et résultats dans [[VALIDATION-0.8.2]]. Limites importantes sur la préservation des textes ordinaires et les mouvements.
+
 ## 0.8.1 — 2026-12-18 — détection progressive expérimentale
 - Référence 0.8.0 conservée au commit `8baba57`. Détection PP-OCRv6 indépendante, normalisation optimisée et propositions morphologiques complémentaires.
 - Protection provisoire, reconnaissance asynchrone par lots adaptés au fournisseur, suivi et réemploi borné des plaques vérifiées. Restauration très restrictive des compteurs.

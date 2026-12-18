@@ -132,3 +132,7 @@ Protocole, commandes, essais écartés, consommation et contrôles dans [[VALIDA
 ## 2026-12-18 — 0.8.1, détection progressive
 
 [[VALIDATION-0.8.1]] regroupe les mesures de tenseurs, de rappel synthétique, d’accord réel, de lecture par lots et de rejeu 1080p. Sur les deux vidéos, 6,42 et 8,85 images distinctes/s avec alias sur CUDA, 6,25 et 2,87 sur DirectML au dernier passage. La référence 0.8.0 donnait zéro sur le premier extrait. Les variations de charge, les retards de sortie différents et les erreurs de classification empêchent toute extrapolation. Plus de la moitié des images restent neutres sur les deux vidéos. Validation du direct refusée.
+
+## 2026-12-18 — 0.8.2, fiabilité
+
+[[VALIDATION-0.8.2]] compare la référence `bc343a1` et deux passages CUDA avec les mêmes témoins visuels. Écrans neutres de 50,9 à 52,7 % sur A et de 43,8 à 48,0 % sur B. Les débits sur pseudos annotés sont de 2,23 à 2,87 et de 7,69 à 7,70 images/s. Le nombre d’alias quelconques reste plus élevé. Voir les limites de l’échantillon avant toute interprétation.

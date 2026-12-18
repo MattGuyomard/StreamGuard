@@ -2,11 +2,11 @@
 
 ## Dernier relais — Codex vers Claude, 18 décembre 2026
 
-Référence 0.8.0 commitée sous `8baba57` sur `codex/streamguard-v0.8`. Préserver les modifications 0.8.1 locales, y compris les nouveaux fichiers non suivis. Lire [[VALIDATION-0.8.1]], [[ARCHITECTURE]] et D059–D063 dans [[DECISIONS]]. Aucun changement d’environnement.
+Branche `codex/streamguard-v0.8`. Référence 0.8.1 sous `bc343a1`. Lire [[VALIDATION-0.8.2]], les décisions D064–D067 et la dernière section de [[ARCHITECTURE]]. Garder les vidéos privées hors Git.
 
-- Chemin général dans `tools/live_run.py`. Le banc `tools/validate_progressive.py` jette les sorties après mesure. `tools/validate_live.py` conserve le chemin 0.8.0. Les deux bancs n’ont pas les mêmes réglages.
-- Deux rejeux CUDA au-dessus de 5 images distinctes/s avec alias. Trop d’écrans neutres, perte des textes ordinaires et absence de candidat de référence sur Rob Run. Une étiquette synthétique intacte avant D063, aucune intégralement intacte au passage suivant. Aucun feu vert pour la diffusion.
-- Prochaine tranche proposée en local. Annoter des témoins publics et sensibles sur des séquences indépendantes, vérifier les fragments lisibles et les substitutions injustifiées. Étudier une meilleure confirmation temporelle des éléments publics. Maintenir le blocage en cas de couverture inconnue. Rejouer sous charge comparable. Aucun besoin démontré de C++.
+- Pour reproduire les contrôles, utiliser `tools/validate_progressive.py --truth A` ou `--truth B` avec le bon original, le nombre d’images et le fournisseur indiqués dans la note. Ajouter `--trace` pour identifier les images neutres. Les zones de `tools/visual_truth.py` servent exclusivement à l’évaluation.
+- Aucun mode à 960 retenu. Les écrans neutres viennent principalement du changement dense. Ne pas diminuer le seuil de sécurité pour les faire disparaître. Le comptage historique des plaques surestime les remplacements pertinents.
+- Priorités expérimentales suivantes proposées sans engager de nouvelle phase. Étendre l’annotation humaine des apparitions brèves, des noms flottants et des contrôles ordinaires sur d’autres extraits. Vérifier les faux positifs de la barre d’actions et de la pastille de statut. Exiger une preuve de couverture avant de modifier le traitement du mouvement. Aucun feu vert OBS.
 
 ## Reprise rapide
 ```powershell

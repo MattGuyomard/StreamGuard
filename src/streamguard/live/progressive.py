@@ -15,6 +15,7 @@ from streamguard.classification.layout import scoreboard_names
 from streamguard.classification.rules import Category
 from streamguard.core.errors import OcrUnavailableError
 from streamguard.core.types import TextRegion
+from streamguard.live.layout_guard import PublicEvidence, legal_notice, missing_cells, presence_badge
 from streamguard.live.coverage import Analysis, RegionState as R
 from streamguard.ocr.presence import PresenceDetector, stroke_proposals
 from streamguard.render.text_renderer import RenderError
@@ -36,6 +37,8 @@ class ProgressiveAnalyzer:
         self._tracker = TemplateTracker(min_score=.94, search_ratio=1.5)
         self._scene = None
         self._ui = OrderedDict()
+        self._public = PublicEvidence()
+        self._last_boxes = ()
 
     def __call__(self, frame):
         # Detection owns text_det. Recognition owns text_cls and text_rec.
@@ -43,6 +46,9 @@ class ProgressiveAnalyzer:
         self.counts["detected"] += len(boxes)
         if boxes and len(boxes) <= 512:
             # Stroke candidates may add protection but cannot establish global coverage.
+            cells = missing_cells(boxes, frame.size)
+            self.counts["missing_cells"] += len(cells)
+            boxes += cells
             extra = stroke_proposals(frame.image)
             if len(extra) > 512:
                 return Analysis(frame, (), complete=False)
@@ -52,6 +58,8 @@ class ProgressiveAnalyzer:
                 for b in padded))
             self.counts["supplemental"] += len(additions)
             boxes += additions
+        self.counts['new_or_moved'] += len(set(boxes).difference(self._last_boxes))
+        self._last_boxes = boxes
         # No usable global evidence. In particular, do not release an empty OCR result.
         return Analysis(frame, boxes, states=(R.DETECTED,)*len(boxes), complete=bool(boxes))
 
@@ -61,6 +69,7 @@ class ProgressiveAnalyzer:
         thumb = cv2.resize(frame.image, (48, 27), interpolation=cv2.INTER_AREA)
         if self._scene is not None and max(cv2.mean(cv2.absdiff(thumb, self._scene))) > 45:
             self._ui.clear()
+            self._public.memory.clear()
             self._tracks.clear()
             self._previous.clear()
         self._scene = thumb
@@ -206,6 +215,16 @@ class ProgressiveAnalyzer:
             states[i] = R.READY
             tiles.append((boxes[i], tile))
         order = [i for i in self._priority(boxes, self._previous) if i not in carried]
+        # Reserve a few recognition slots for toolbar groups and long notices.
+        # Keep new/uncertain candidates first. Never remove unvisited masks.
+        h = entry.frame.size[1]
+        edge = [i for i in order if boxes[i].h >= 16 and
+                ((boxes[i].y < .10*h and boxes[i].w >= 8*boxes[i].h)
+                 or (boxes[i].y >= .91*h and boxes[i].h >= 20))]
+        public_slots = sorted(edge, key=lambda i: boxes[i].x, reverse=True)[:3]
+        badges = [i for i in order if presence_badge(entry.frame, boxes[i])]
+        order = list(dict.fromkeys(badges[:1]+order[:2]+public_slots+order))
+        evidence = {}
         start = time.monotonic()
 
         def update():
@@ -235,12 +254,17 @@ class ProgressiveAnalyzer:
                     seen[i] = region
                     c = self.protector.classifier.classify(region)
                     if (c.category in (Category.NON_SENSITIVE, Category.UNKNOWN)
+                            or (c.category == Category.MESSAGE and legal_notice(entry.frame, r, text))):
+                        evidence[i] = (r, text, score)
+                    if (c.category in (Category.NON_SENSITIVE, Category.UNKNOWN)
                             and self._confirmed_ui(entry.frame, r, text, score)):
                         states[i] = R.CONFIRMED_UI
                     elif c.category == Category.NON_SENSITIVE:
                         # Even a plausible quantity may be a numeric name. Do not unmask.
                         states[i] = R.NON_SENSITIVE
-                    elif c.category == Category.PLAYER_NAME:
+                    elif (c.category == Category.PLAYER_NAME or
+                          (i in badges and c.category == Category.UNKNOWN and score >= .95
+                           and re.fullmatch(r"[\w@.-]{3,24}", text))):
                         states[i] = R.SENSITIVE
                     else:
                         states[i] = R.UNCERTAIN
@@ -248,6 +272,10 @@ class ProgressiveAnalyzer:
                 for i, region in seen.items():
                     if region.id in board and states[i] != R.READY:
                         states[i] = R.SENSITIVE
+                eligible = {i: value for i, value in evidence.items()
+                            if seen[i].id not in board and states[i] in (R.NON_SENSITIVE, R.UNCERTAIN)}
+                for i in self._public.check(entry.frame, eligible):
+                    states[i] = R.CONFIRMED_UI
                 if not update():
                     return
                 for i in list(seen):
