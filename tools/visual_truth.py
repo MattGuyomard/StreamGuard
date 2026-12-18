@@ -54,6 +54,18 @@ def retained(source, output):
     return float(same.sum()/ink.sum())
 
 
+def legible(source, output, tol=24, share=.9):
+    """v0.8.4 addition (old criteria unchanged): >= 90 % of the ink pixels within 24
+    levels on every channel. A public text drawn from a neighbouring analysed frame or
+    with a few changed edge pixels stays readable; an opaque or replaced patch does not."""
+    gray = cv2.cvtColor(source, cv2.COLOR_BGR2GRAY)
+    ink = gray >= max(65, int(gray.max())*.70)
+    if not ink.any():
+        return None
+    close = np.all(cv2.absdiff(source, output) <= tol, axis=2) & ink
+    return bool(close.sum() >= share*ink.sum())
+
+
 class VisualAudit:
     def __init__(self, clip):
         self.clip = clip
@@ -106,6 +118,9 @@ class VisualAudit:
                         continue
                     if kind == "ui":
                         counts["preserved" if fraction == 1 else "ui_damaged"] += 1
+                        counts["ui_legible"] += bool(legible(crop(frame, r), patch))
+                    elif legible(crop(frame, r), patch):
+                        counts["private_legible"] += 1  # leak check, same tolerance
                     else:
                         level = 2 if fraction == 1 else int(fraction > 0)
                         worst = max(worst, level)

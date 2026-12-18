@@ -96,8 +96,13 @@ class RapidOcrBackend(OcrBackend):
             from rapidocr.ch_ppocr_rec.typings import TextRecInput
             with self._lock, PROFILER.stage("ocr.lines"):
                 results = []
-                for i in range(0, len(crops), 6):
-                    batch = [np.ascontiguousarray(c) for c in crops[i:i+6]]
+                step = max(6, len(crops)) if len(crops) <= 24 else 6
+                if step != 6:
+                    # v0.8.4: one inference for a whole recognition batch (<= 24 lines).
+                    self._engine.text_cls.cls_batch_num = step
+                    self._engine.text_rec.rec_batch_num = step
+                for i in range(0, len(crops), step):
+                    batch = [np.ascontiguousarray(c) for c in crops[i:i+step]]
                     oriented = self._engine.text_cls(batch)
                     rec = self._engine.text_rec(TextRecInput(img=oriented.img_list))
                     self.calls["cls"] += 1

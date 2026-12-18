@@ -6,6 +6,7 @@ from streamguard.core.geometry import Rect
 from streamguard.live.coverage import Analysis, State, compose, decide
 from streamguard.live.engine import LiveStats
 from streamguard.live.layout_guard import PublicEvidence, missing_cells
+from streamguard.privacy.failsafe import OPAQUE_BGR
 from streamguard.video.frames import Frame
 
 
@@ -91,7 +92,15 @@ def test_public_between_frames_needs_both_endpoints_and_exact_pixels():
     a = Analysis(frame(0), (r,), states=(R.CONFIRMED_UI,))
     b = Analysis(frame(2), (r,), states=(R.CONFIRMED_UI,))
     assert not decide(frame(1), (a, b), .5).masks
-    assert decide(frame(1, 40), (a, b), .5).masks == (r,)  # changed beyond the tolerance
+    # Changed beyond the tolerance: v0.8.4 never publishes the current pixels there; they
+    # come from the nearest analysed frame, where the region was confirmed (or opaque).
+    changed = frame(1, 40)
+    d = decide(changed, (a, b), .5)
+    assert d.masks == (r,) or d.partial == (r,)
+    state, out = compose(changed, d, "hud")
+    assert state is not State.CLEAR
+    patch = out[r.to_slices()]
+    assert np.all((patch == 0) | (patch == np.array(OPAQUE_BGR, np.uint8)))
     uncertain = Analysis(b.frame, (r,), states=(R.UNCERTAIN,))
     assert decide(frame(1), (a, uncertain), .5).masks == (r,)
     overlap = Rect(24, 10, 12, 12)

@@ -30,6 +30,7 @@ import cv2
 import numpy as np
 
 from streamguard.core.geometry import Rect
+from streamguard.core.profiling import PROFILER
 
 SCALE = 4   # flow is estimated on a 1/4 grey image
 TOL = 6    # in place, per channel (0-255): compression noise on fixed content, not faint text
@@ -102,6 +103,7 @@ def region_mask(size_hw, rects, pad=True) -> np.ndarray:
     return m
 
 
+SKIP_CELLS = .04  # v0.8.4: skip the flow when <= 4 % of 24-px cells changed in place
 POOL = 2  # moving content is compared on 2x2 block extrema (see compensate_pooled)
 
 
@@ -141,10 +143,23 @@ def compensate_pooled(frame: np.ndarray, ref: np.ndarray, ref_rects, tol: int = 
     therefore inside the reference range of a ~6 px neighbourhood of its flow source.
     In-place pixels are still compared one by one at full resolution."""
     h, w = frame.shape[:2]
-    still = in_place(ref, frame, TOL)
-    fg, fs = frame_views or views(frame)
-    rg, rs = views(ref)
-    flow = _dis().calc(fs, rs, None)
+    with PROFILER.stage("motion.in_place"):
+        still = in_place(ref, frame, TOL)
+    if SKIP_CELLS:
+        # v0.8.4 adaptive: when almost nothing moved, skip the flow. Unexplained pixels
+        # then all become opaque residual cells: never less protection than the flow.
+        cells = cv2.resize(cv2.bitwise_not(still), (max(1, w // 24), max(1, h // 24)),
+                           interpolation=cv2.INTER_AREA)
+        if cv2.countNonZero(cells) <= cells.size * SKIP_CELLS:
+            PROFILER.add("motion.skipped", 0.0)
+            return still, None, 0.0, 0.0
+    with PROFILER.stage("motion.views"):
+        fg, fs = frame_views or views(frame)
+        rg, rs = views(ref)
+    with PROFILER.stage("motion.dis"):
+        flow = _dis().calc(fs, rs, None)
+    t_remap = PROFILER.stage("motion.remap_compare")
+    t_remap.__enter__()
     sh, sw = fs.shape
     gx, gy = _grid(sw, sh)
     f = SCALE / POOL
@@ -155,9 +170,12 @@ def compensate_pooled(frame: np.ndarray, ref: np.ndarray, ref_rects, tol: int = 
         & cv2.compare(my, 0, cv2.CMP_GE) & cv2.compare(my, hh - 1, cv2.CMP_LE)
     rhi, rlo = ref_pools(ref)
     fhi, flo = frame_pools or pools(frame)
-    whi = cv2.remap(rhi, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-    wlo = cv2.remap(rlo, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+    # v0.8.4: fixed-point maps (1/32 px), converted once and shared by both remaps.
+    m1, m2 = cv2.convertMaps(mx, my, cv2.CV_16SC2)
+    whi = cv2.remap(rhi, m1, m2, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+    wlo = cv2.remap(rlo, m1, m2, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
     if PHOTOMETRIC if photometric is None else photometric:
+        PROFILER.add("motion.photometric", 0.0)
         mid = cv2.addWeighted(fhi, .5, flo, .5, 0)
         ref_mid = cv2.addWeighted(whi, .5, wlo, .5, 0)
         corrected = relight(ref_mid, mid)
@@ -176,13 +194,22 @@ def compensate_pooled(frame: np.ndarray, ref: np.ndarray, ref_rects, tol: int = 
     if ok.shape != still.shape:
         ok = cv2.copyMakeBorder(ok, 0, h - ok.shape[0], 0, w - ok.shape[1], cv2.BORDER_CONSTANT, value=0)
     explained = cv2.bitwise_or(still, ok)
+    t_remap.__exit__(None, None, None)
     carried = None
+    t_carry = PROFILER.stage("motion.carry")
+    t_carry.__enter__()
     if ref_rects:
-        src = region_mask((h, w), ref_rects)
-        small = cv2.resize(src, (sw, sh), interpolation=cv2.INTER_AREA)
-        small = cv2.remap(cv2.compare(small, 0, cv2.CMP_GT), gx + flow[..., 0], gy + flow[..., 1],
+        # v0.8.4: regions rasterised directly at flow resolution, rounded outwards
+        # (identical to INTER_AREA > 0 of the full-resolution mask).
+        small = np.zeros((sh, sw), np.uint8)
+        for r in ref_rects:
+            q = r.pad(max(4, r.h // 2)).clip(w, h)
+            if not q.is_empty:
+                small[q.y // SCALE:-(-q.y2 // SCALE), q.x // SCALE:-(-q.x2 // SCALE)] = 255
+        small = cv2.remap(small, gx + flow[..., 0], gy + flow[..., 1],
                           cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT)
         small = cv2.dilate(small, k)
         carried = cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
         carried = cv2.bitwise_and(carried, cv2.bitwise_not(still))
-    return explained, carried, float(np.mean(np.abs(flow))) * SCALE
+    t_carry.__exit__(None, None, None)
+    return explained, carried, float(np.mean(np.abs(flow))) * SCALE, float(np.abs(flow).max()) * SCALE

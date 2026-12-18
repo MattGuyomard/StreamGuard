@@ -130,6 +130,7 @@ class LiveEngine:
         # v0.8.3: frames wait `delay_s` anyway. Workers compose them as soon as both
         # neighbouring analyses exist; the output loop reuses a result only when its
         # decision is still identical, otherwise it composes again (same function).
+        self.cv_threads = 2 if (os.cpu_count() or 4) >= 8 else 1
         self.prepare_workers = min(3, max(1, (os.cpu_count() or 4) // 4))
         self._prepared: dict[int, tuple] = {}
         self._claimed: set[int] = set()
@@ -252,6 +253,8 @@ class LiveEngine:
                 if entry.complete and hasattr(self.detect, "refine"):
                     with self._pending_lock:
                         if not self.stop_event.is_set():
+                            if self._pending is not None:
+                                self.stats.events['recognition_replaced'] += 1
                             self._pending = entry
                             self._pending_lock.notify()
                 self.stats.analysed += 1
@@ -443,6 +446,12 @@ class LiveEngine:
 
     def run(self, duration_s: float | None = None) -> LiveStats:
         t0 = self.clock()
+        # v0.8.4 (D074): several threads already run OpenCV concurrently (prepare workers,
+        # output, capture). OpenCV's own per-call thread pool then oversubscribes the CPU:
+        # measured 7.5 -> 4.5-5.5 cores with better throughput at 1-2 threads per call.
+        cv_threads = cv2.getNumThreads()
+        if self.cv_threads:
+            cv2.setNumThreads(self.cv_threads)
         threads = [threading.Thread(target=self._capture_loop, name="sg-capture", daemon=True),
                    threading.Thread(target=self._analysis_loop, name="sg-analysis", daemon=True),
                    threading.Thread(target=self._output_loop, name="sg-output", daemon=True)]
@@ -488,6 +497,8 @@ class LiveEngine:
             with self._latest_lock:
                 self._latest = None
             self.stats.wall_s = self.clock() - t0
+            if self.cv_threads:
+                cv2.setNumThreads(cv_threads)
             try:
                 self.source.close()
             finally:

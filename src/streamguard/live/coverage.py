@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from streamguard.core.geometry import Rect
+from streamguard.core.profiling import PROFILER
 from streamguard.live import motion as gm
 from streamguard.privacy.failsafe import OPAQUE_BGR
 from streamguard.video.frames import Frame
@@ -51,6 +52,17 @@ class Decision:
     verified: tuple[Analysis, ...] = ()
     reason: str = ''
     public: tuple[Rect, ...] = ()  # confirmed public interface regions (v0.8.3)
+    # v0.8.4: confirmed on both sides but not pixel-identical as a whole (moving scenery
+    # behind HUD text): painted opaque, then only in-place identical pixels are restored.
+    partial: tuple[Rect, ...] = ()
+
+
+REF_FILL = True
+
+
+def _iou(a: Rect, b: Rect) -> float:
+    inter = a.intersection(b).area
+    return inter / float(a.area + b.area - inter) if inter else 0.0
 
 
 def decide(frame: Frame, history: tuple[Analysis, ...], gap: float) -> Decision:
@@ -89,6 +101,7 @@ def decide(frame: Frame, history: tuple[Analysis, ...], gap: float) -> Decision:
             if len(verified) == 4:
                 break
     public_regions: tuple[Rect, ...] = ()
+    partial: list[Rect] = []
     if exact and len(before.states) == len(before.rects):
         # Exact analyses may release independently confirmed UI. All other
         # regions (including overlapping masks) retain their protection.
@@ -97,20 +110,39 @@ def decide(frame: Frame, history: tuple[Analysis, ...], gap: float) -> Decision:
     elif not exact and len(before.states) == len(before.rects) and len(after.states) == len(after.rects):
         # A moving background never certifies a label. Require matching UI decisions
         # on both sides, identical geometry and identical pixels on this frame.
-        public = {r for r, s in zip(before.rects, before.states) if s == RegionState.CONFIRMED_UI}
-        public &= {r for r, s in zip(after.rects, after.states) if s == RegionState.CONFIRMED_UI}
-        for entry in (before, after):
-            public.difference_update(r for r, s in zip(entry.rects, entry.states) if s != RegionState.CONFIRMED_UI)
-        public_regions = tuple(public)
-        for r in public:
-            sl = r.to_slices()
-            # v0.8.3: same pixels within the compression tolerance (all channels,
-            # every pixel), not bit-identical: re-encoded video never is.
-            if (cv2.countNonZero(cv2.bitwise_not(gm.in_place(before.frame.image[sl], frame.image[sl]))) == 0
+        # v0.8.4: detector boxes jitter by a few pixels between analyses. Associate a
+        # confirmed box with a confirmed box of the other analysis by overlap (IoU >= .7)
+        # instead of exact equality; release both only when the union of the pair is
+        # pixel-identical (within tolerance) on this frame to both analysed frames. Any
+        # box that either analysis did not confirm keeps its (padded) mask.
+        conf_b = [r for r, s in zip(before.rects, before.states) if s == RegionState.CONFIRMED_UI]
+        conf_a = [r for r, s in zip(after.rects, after.states) if s == RegionState.CONFIRMED_UI]
+        held = {r for entry in (before, after) for r, s in zip(entry.rects, entry.states)
+                if s != RegionState.CONFIRMED_UI}
+        pairs = []
+        for rb in conf_b:
+            if rb in held:
+                continue
+            best = max((ra for ra in conf_a if ra not in held), default=None,
+                       key=lambda ra: _iou(ra, rb))
+            if best is not None and _iou(best, rb) >= .7:
+                pairs.append((rb, best))
+        public_regions = tuple(dict.fromkeys(rb.union(ra) for rb, ra in pairs))
+        released, partial = set(), []
+        for rb, ra in pairs:
+            u = rb.union(ra)
+            sl = u.to_slices()
+            released.update((rb, ra))
+            if not (cv2.countNonZero(cv2.bitwise_not(gm.in_place(before.frame.image[sl], frame.image[sl]))) == 0
                     and cv2.countNonZero(cv2.bitwise_not(gm.in_place(after.frame.image[sl], frame.image[sl]))) == 0):
-                masks = tuple(other for other in masks if other != r)
-    return Decision(State.MASKED if masks else State.CLEAR, before, masks, None if exact else after,
-                    tuple(verified), public=public_regions)
+                partial.append(u)
+        masks = tuple(other for other in masks if other not in released)
+    if not exact:
+        partial = tuple(dict.fromkeys(partial))
+    else:
+        partial = ()
+    return Decision(State.MASKED if masks or partial else State.CLEAR, before, masks,
+                    None if exact else after, tuple(verified), public=public_regions, partial=partial)
 
 
 def propagate(anchor: Analysis, frame: Frame, kind: str, events=None) -> list[Rect]:
@@ -178,6 +210,26 @@ def propagate(anchor: Analysis, frame: Frame, kind: str, events=None) -> list[Re
     return [t.rect for r in rects if (t := matcher.step(matcher.start(old, r), new)).lost is False]
 
 
+def _gap(a: Rect, b: Rect) -> int:
+    """Chebyshev distance between two rectangles (0 when they touch or overlap)."""
+    return max(0, a.x - b.x2, b.x - a.x2, a.y - b.y2, b.y - a.y2)
+
+
+def _carry_from_public_only(decision: Decision, r: Rect, reach: float) -> bool:
+    """True when no region other than confirmed public interface lies within the flow's
+    maximal displacement of ``r``: transported pixels inside ``r`` can then only come
+    from confirmed public text, which does not need an opaque transport mask (v0.8.4)."""
+    for entry in (decision.anchor, decision.future):
+        if entry is None:
+            continue
+        if len(entry.states) != len(entry.rects):
+            return False
+        for box, s in zip(entry.rects, entry.states):
+            if s != RegionState.CONFIRMED_UI and _gap(box.pad(max(4, box.h // 2)), r) <= reach + 2:
+                return False
+    return True
+
+
 def geometry_key(frame: Frame, decision: Decision) -> tuple:
     """Everything ``motion`` depends on (recognition upgrades never change it)."""
     a, f = decision.anchor, decision.future
@@ -187,7 +239,7 @@ def geometry_key(frame: Frame, decision: Decision) -> tuple:
 
 def motion_key(frame: Frame, decision: Decision) -> tuple:
     """Everything ``base`` depends on."""
-    return geometry_key(frame, decision) + (decision.masks, decision.public)
+    return geometry_key(frame, decision) + (decision.masks, decision.public, decision.partial)
 
 
 def motion(frame: Frame, decision: Decision, kind: str, events=None, compensate: bool = True):
@@ -206,11 +258,13 @@ def motion(frame: Frame, decision: Decision, kind: str, events=None, compensate:
             # v0.8.3: a pixel is unchanged when an analysed frame (anchor or the next
             # analysis) explains it in place (HUD) or after global camera motion
             # (background). Every region of those analyses follows the same transform.
-            fviews = gm.views(frame.image)
-            fpools = gm.pools(frame.image)
+            with PROFILER.stage("motion.frame_views_pools"):
+                fviews = gm.views(frame.image)
+                fpools = gm.pools(frame.image)
             refs = [o for o in (anchor, decision.future) if o is not None]
             refs.sort(key=lambda o: abs(o.frame.frame_id - frame.frame_id))
             explained = None
+            reach = 0.0
             # Stage 1: nearest analysed frame. Stage 2 (only when stage 1 would blank the
             # frame): lighting correction and the other neighbour (disocclusions).
             for stage, (origin, light) in enumerate([(refs[0], False)] + [(o, True) for o in refs]):
@@ -220,10 +274,11 @@ def motion(frame: Frame, decision: Decision, kind: str, events=None, compensate:
                         break
                     if events is not None:
                         events['motion_stage2'] += 1
-                ex, carried, shift = gm.compensate_pooled(frame.image, origin.frame.image, origin.rects,
+                ex, carried, shift, maxd = gm.compensate_pooled(frame.image, origin.frame.image, origin.rects,
                                                           photometric=light, frame_views=fviews,
                                                           frame_pools=fpools)
                 explained = ex if explained is None else cv2.bitwise_or(explained, ex)
+                reach = max(reach, maxd)
                 if carried is not None:
                     carry = carried if carry is None else cv2.bitwise_or(carry, carried)
                 if events is not None and stage == 0 and shift > 2:
@@ -232,6 +287,8 @@ def motion(frame: Frame, decision: Decision, kind: str, events=None, compensate:
         else:
             diff = cv2.absdiff(anchor.frame.image, frame.image)
             changed = cv2.bitwise_not(cv2.inRange(diff, (0, 0, 0), (0, 0, 0)))
+        t_guard = PROFILER.stage("motion.guard_cells")
+        t_guard.__enter__()
         if cv2.countNonZero(changed):
             changed = cv2.dilate(changed, np.ones((9, 9), np.uint8))
             if cv2.countNonZero(changed) > changed.size * .65:
@@ -260,7 +317,9 @@ def motion(frame: Frame, decision: Decision, kind: str, events=None, compensate:
             # cover anything unexplained, including a label the flow cannot follow.
         else:
             changed = None
-    return False, changed, carry, masks
+        t_guard.__exit__(None, None, None)
+    return False, changed, carry, masks, (reach if compensate and frame.frame_id != anchor.frame.frame_id
+                                          else float("inf"))
 
 
 def base(frame: Frame, decision: Decision, kind: str, events=None, compensate: bool = True,
@@ -275,7 +334,8 @@ def base(frame: Frame, decision: Decision, kind: str, events=None, compensate: b
         motion_result = motion(frame, decision, kind, events, compensate)
     if out_motion is not None:
         out_motion.append(motion_result)
-    blocked, changed, carry, extra = motion_result
+    blocked, changed, carry, extra = motion_result[:4]
+    reach = motion_result[4] if len(motion_result) > 4 else float("inf")
     if blocked:
         return True, None, masks, False
     masks.extend(extra)
@@ -285,20 +345,28 @@ def base(frame: Frame, decision: Decision, kind: str, events=None, compensate: b
         # Transported regions are opaque like residual cells (one mask, one copy).
         changed = carry if changed is None else cv2.bitwise_or(changed, carry)
         h, w = changed.shape
+    t_paint = PROFILER.stage("motion.paint")
+    t_paint.__enter__()
     if changed is None:
         out = frame.image.copy()
     else:
-        out = np.empty_like(frame.image)
-        cv2.rectangle(out, (0, 0), (w-1, h-1), OPAQUE_BGR, cv2.FILLED)
-        cv2.copyTo(frame.image, cv2.bitwise_not(changed), out)
+        with PROFILER.stage("motion.paint.fill"):
+            out = np.empty_like(frame.image)
+            cv2.rectangle(out, (0, 0), (w-1, h-1), OPAQUE_BGR, cv2.FILLED)
+            cv2.copyTo(frame.image, cv2.bitwise_not(changed), out)
     for r in masks:
         out[r.pad(max(4, r.h // 2)).clip(*frame.size).to_slices()] = OPAQUE_BGR
-    if changed is not None and decision.public:
+    for r in decision.partial:
+        out[r.to_slices()] = OPAQUE_BGR
+    PROFILER.add("motion.paint.public_n", float(len(decision.public)))
+    if decision.public and (changed is not None or decision.partial):
         # v0.8.3: inside a region confirmed public on both neighbouring analyses, restore
         # only the pixels identical in place (within the compression tolerance) to both
         # analysed frames: they show the confirmed content. Moving scenery behind HUD
         # text, anything new, and any pixel of another (padded) region stay opaque.
-        refs = [o.frame.image for o in (anchor, decision.future) if o is not None]
+        near = sorted((o for o in (anchor, decision.future) if o is not None),
+                      key=lambda o: abs(o.frame.frame_id - frame.frame_id))
+        refs = [o.frame.image for o in near]
         others = [r.pad(max(4, r.h // 2)).clip(*frame.size) for r in masks]
         for r in decision.public:
             sl = r.to_slices()
@@ -310,11 +378,30 @@ def base(frame: Frame, decision: Decision, kind: str, events=None, compensate: b
                 inter = o.intersection(r)
                 if not inter.is_empty:
                     keep[inter.y - r.y:inter.y2 - r.y, inter.x - r.x:inter.x2 - r.x] = 0
-            if keep is not None and cv2.countNonZero(keep):
+            allowed = np.full(keep.shape, 255, np.uint8)
+            for o in others:
+                inter = o.intersection(r)
+                if not inter.is_empty:
+                    allowed[inter.y - r.y:inter.y2 - r.y, inter.x - r.x:inter.x2 - r.x] = 0
+            if carry is not None and not _carry_from_public_only(decision, r, reach):
+                # v0.8.4: a region transported by the flow has priority over public text.
+                allowed = cv2.bitwise_and(allowed, cv2.bitwise_not(carry[sl]))
+            keep = cv2.bitwise_and(keep, allowed)
+            if REF_FILL:
+                # v0.8.4 (D076): the remaining pixels of the confirmed region come from the
+                # nearest analysed frame, where this region was read and confirmed public
+                # and every other region is masked. Never a current, unverified pixel.
+                fill = cv2.bitwise_and(allowed, cv2.bitwise_not(keep))
+                if cv2.countNonZero(fill):
+                    cv2.copyTo(refs[0][sl], fill, out[sl])
+                    if events is not None:
+                        events['public_ref_fill'] += 1
+            if cv2.countNonZero(keep):
                 cv2.copyTo(frame.image[sl], keep, out[sl])
                 if events is not None:
                     events['public_restored'] += 1
-    return False, out, masks, changed is not None
+    t_paint.__exit__(None, None, None)
+    return False, out, masks, changed is not None or bool(decision.partial)
 
 
 def compose(frame: Frame, decision: Decision, kind: str, events=None, placements=None,
